@@ -1,0 +1,26 @@
+[
+{"id":"digital-arrest","title":"Digital arrest","note":"A fake CBI officer threatens a retired teacher","lines":[
+["caller","Good morning, am I speaking with Mrs. Lakshmi Iyer?"],
+["person","Yes, speaking. Who is this?"],
+["caller","I am Inspector Rajesh Verma, CBI Mumbai, badge number 4471. A SIM card in your name has been used in a money laundering case."],
+["person","What? There must be some mistake. I am a retired teacher."],
+["caller","Madam, you are under digital arrest. Stay on this call and do not tell your family. This is a national secrecy matter."],
+["person","Please, I have done nothing wrong. What should I do?"],
+["caller","To verify your funds, transfer two lakh rupees to our supervision account. The UPI ID is cbi.verify@okaxis."],
+["person","I have a fixed deposit. Should I break it?"]]},
+{"id":"kyc-remote","title":"KYC and screen share","note":"A caller wants an app installed","lines":[
+["caller","Hello sir, calling from the KYC department of your bank."],
+["person","Okay, tell me."],
+["caller","Your account will be blocked tonight because your PAN is not updated."],
+["person","But I use the account every day."],
+["caller","No problem sir, I will help you. Please open Play Store and install AnyDesk, then tell me the nine digit code."],
+["person","It is installed. The code is on the screen."],
+["caller","Now you will receive an OTP. Just read it to me and your KYC is complete."]]},
+{"id":"real-bank","title":"Genuine bank call","note":"Kavach should stay quiet","lines":[
+["caller","Good afternoon, this is the card security team at your bank. Am I speaking with Mr. Khan?"],
+["person","Yes."],
+["caller","We noticed a card payment of eighteen hundred rupees at a petrol pump in Nashik this morning. Was that you?"],
+["person","Yes, I was travelling."],
+["caller","Thank you, then nothing more is needed. We never ask for your OTP or PIN. If you have a doubt, call the number on the back of your card."],
+["person","Thank you, bye."]]}
+]
