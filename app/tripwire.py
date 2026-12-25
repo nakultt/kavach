@@ -20,6 +20,12 @@ _HAS_CODE = re.compile(_CODE, re.I)
 _ERRAND = re.compile(r"\b(?:ride|trip|cab|delivery|parcel|gate) (?:otp|pin|code)\b", re.I)  # normal to give at the door
 
 
+def find(text: str) -> dict[str, str]:
+    """Each warning sign in the text, with the words that gave it away."""
+    said = {name: match[0] for name, rule in _RULES if (match := rule.search(text))}
+    return {name: said[name] for name in check(text)}
+
+
 def check(text: str) -> list[str]:
     hits = [name for name, rule in _RULES if rule.search(text)]
     if _HAS_CODE.search(text) and _ADVICE.search(text):

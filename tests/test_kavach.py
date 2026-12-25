@@ -146,6 +146,11 @@ def test_tripwire(text, flagged):
     assert bool(tripwire.check(text)) is flagged
 
 
+def test_the_words_behind_a_warning_sign_are_known():
+    assert tripwire.find("You are under digital arrest. Do not tell anyone.") == {"arrest threat": "digital arrest", "secrecy": "Do not tell"}
+    assert tripwire.find("Never share your OTP with anyone") == {}
+
+
 def test_complaint_lists_evidence_and_says_nothing_was_filed():
     call = call_with("Pay two lakh")
     run_tool(call, "save_evidence", {"kind": "amount", "value": "two lakh"})

@@ -5,62 +5,85 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kavach: a guardian for scam calls</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-level="SAFE">
+<body data-level="READY">
 <header>
-  <a class="name" href="/">Kavach <span lang="hi">कवच</span></a>
-  <p>Listens to a call and steps in before the money leaves.</p>
+  <a class="name" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg>Kavach <span lang="hi">कवच</span></a>
+  <label class="sound"><input type="checkbox" id="sound" checked><i aria-hidden="true"></i>Sound</label>
 </header>
 
-<section class="setup" id="setup">
-  <div class="pick" id="pick" role="group" aria-label="Choose a sample call"></div>
-  <div class="controls">
-    <button class="main" id="play">Play the call</button>
-    <button id="mic" hidden>Listen to a real call</button>
-    <label class="check"><input type="checkbox" id="sound" checked> Sound</label>
-  </div>
+<section class="intro">
+  <h1>A scammer calls your parents. Kavach listens, and steps in.</h1>
+  <p>Pick a call and watch what happens.</p>
+  <div class="pick" id="pick" role="group" aria-label="Calls to try"></div>
+  <button class="mic" id="mic" hidden>Or try it with your own voice</button>
 </section>
 
+<ol class="steps" id="steps" aria-label="What Kavach does">
+  <li id="step-listen"><b>Listens</b><span>to the call on speaker</span></li>
+  <li id="step-spot"><b>Spots the scam</b><span>from what is said</span></li>
+  <li id="step-warn"><b>Warns out loud</b><span>and says what to do</span></li>
+  <li id="step-family"><b>Alerts family</b><span>on their own phone</span></li>
+</ol>
+
 <main>
-  <section class="call" aria-label="Call">
-    <div class="status" id="status" role="status">
-      <strong id="status-word">Ready</strong><span id="status-text">Play a sample call, or let Kavach listen to a real one.</span>
-      <small id="official" hidden></small>
-      <small id="lost" hidden>Connection lost. Reconnecting…</small>
-    </div>
+  <section class="call" aria-label="The phone call">
+    <div class="who-line"><span class="dot" aria-hidden="true"></span><div><b id="number">No call yet</b><small id="to">The conversation will appear here</small></div></div>
     <ol class="lines" id="lines" aria-live="polite"></ol>
-    <p class="empty" id="empty">You can also play the scammer: type what a caller would say below and try to get past Kavach.</p>
     <form id="say">
-      <select id="speaker" aria-label="Who is speaking"><option value="caller">Caller</option><option value="person">Me</option></select>
-      <input id="text" maxlength="400" autocomplete="off" placeholder="Say something as the caller" aria-label="What was said">
-      <button>Send</button>
+      <label for="text">Or play the scammer yourself. Try to get past Kavach.</label>
+      <div><select id="speaker" aria-label="Who is speaking"><option value="caller">Caller</option><option value="person">Me</option></select>
+      <input id="text" maxlength="400" autocomplete="off" placeholder="Say something as the caller">
+      <button>Send</button></div>
     </form>
-    <div class="hold" id="hold" hidden role="alertdialog" aria-labelledby="hold-title">
-      <h2 id="hold-title">Pause before you pay</h2>
+  </section>
+
+  <div class="side">
+    <section class="status" id="status" role="status">
+      <p class="speaking" id="speaking" hidden><i></i><i></i><i></i> Kavach is speaking</p>
+      <h2 id="status-word"></h2>
+      <p class="kind" id="kind" hidden></p>
+      <p class="advice" id="status-text"></p>
+      <p id="official" hidden></p>
+      <p id="lost" hidden>Connection lost. Reconnecting…</p>
+    </section>
+
+    <section class="card" id="ask-card" hidden><h3>Ask the caller this</h3><p id="question"></p></section>
+    <section class="card" id="why-card" hidden><h3>What gave it away</h3><ul id="why"></ul></section>
+
+    <section class="card hold" id="hold" hidden role="alertdialog" aria-labelledby="hold-title">
+      <h3 id="hold-title">Pause before you pay</h3>
       <p id="hold-reason"></p>
       <p id="hold-family"></p>
       <p>Kavach cannot stop a payment in your bank app. Only you can.</p>
       <button id="hold-release">I have checked, continue</button>
-    </div>
-  </section>
+    </section>
 
-  <aside aria-label="What Kavach did">
-    <section><h2>Family contact</h2><div id="guardian"><p class="quiet">Not alerted.</p></div>
-      <div class="pair"><img id="qr" width="112" height="112" alt="QR code of the family link" hidden>
-        <p><a id="family" target="_blank" rel="noopener">Open the family view</a><br><span id="scan" hidden>Scan it once with your family contact's phone. It covers every later call.</span>
-        <span class="quiet" id="linked"></span></p></div></section>
-    <section><h2>Ask the caller</h2><div id="question"><p class="quiet">No question needed.</p></div></section>
-    <section><h2>Evidence saved</h2><dl id="evidence"></dl><p class="quiet" id="no-evidence">Nothing saved yet.</p>
-      <button id="draft" hidden>Download the 1930 complaint draft</button></section>
-    <section><h2>Time to first token</h2>
-      <p class="figure"><b id="median">–</b> <span id="median-note">median on this call</span></p>
-      <div class="strip" id="strip" role="img" aria-label="First token time for each line"></div>
-      <p class="quiet" id="strip-note">Each bar is Moss's first token for one line of the call. The rule marks 200 ms.</p>
-      <p id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p></section>
-  </aside>
+    <section class="card family-card">
+      <h3>Family contact's phone</h3>
+      <div id="guardian"></div>
+      <div class="pair"><img id="qr" width="104" height="104" alt="QR code of the family link" hidden>
+        <p><span class="quiet" id="linked"></span><br><a id="family" target="_blank" rel="noopener">Open the family page</a>
+        <span id="scan" hidden>or scan this once with their phone. It covers every later call.</span></p></div>
+    </section>
+  </div>
 </main>
+
+<details id="more">
+  <summary><span>Speed, evidence and complaint draft</span><span class="quiet" id="speed-note"></span></summary>
+  <div class="more">
+    <section><h3>Time to first token</h3>
+      <p class="figure"><b id="median">–</b> median on this call</p>
+      <div class="strip" id="strip" role="img" aria-label="First token time for each line"></div>
+      <p class="quiet">Each bar is how long Moss took to begin its answer to one line. The rule marks 200 ms.</p>
+      <p id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p></section>
+    <section><h3>Evidence saved</h3><dl id="evidence"></dl><p class="quiet" id="no-evidence">Nothing saved yet.</p>
+      <button id="draft" hidden>Download the 1930 complaint draft</button></section>
+  </div>
+</details>
+
 <dialog id="consent" aria-labelledby="consent-title">
   <form method="dialog">
     <h2 id="consent-title">Let Kavach listen to this call?</h2>

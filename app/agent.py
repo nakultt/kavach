@@ -163,7 +163,9 @@ class Agent:
     async def hear(self, call: Call, speaker: str, text: str, limit: str | None = None) -> dict:
         """Process one transcript line. Returns the verdict and its timings.
         `limit` says why Moss may not be used for it. The fixed rules still watch the call then."""
-        line = {"n": len(call.lines), "speaker": speaker, "text": text, "at": time.time(), "flags": tripwire.check(text)}
+        signs = tripwire.find(text)
+        line = {"n": len(call.lines), "speaker": speaker, "text": text, "at": time.time(),
+                "flags": list(signs), "marks": list(signs.values())}
         call.lines.append(line)
         call.publish("line", **line)
         if limit:

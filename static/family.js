@@ -7,7 +7,7 @@ let callId = null, worker = null, alerted = false;
 function addLine(l) {
   const li = document.createElement('li'), who = document.createElement('span'), p = document.createElement('p');
   li.className = l.speaker; who.className = 'who'; who.textContent = WHO[l.speaker]; p.textContent = l.text;
-  li.append(who, document.createElement('br'), p); $('lines').append(li);
+  li.append(who, p); $('lines').append(li);
 }
 function say(title, message) { $('title').textContent = title; $('message').textContent = message; }
 function nameScam(scam) { $('kind').hidden = !scam; if (scam) $('kind').textContent = 'Likely ' + scam.name; }
@@ -18,7 +18,7 @@ function setOffline(why) {
 function warn(text) { say('Call them now', text); navigator.vibrate?.([300, 100, 300]); }
 
 const on = {
-  waiting() { callId = null; nameScam(null); document.body.dataset.level = 'SAFE'; $('lines').replaceChildren(); $('live').hidden = true; $('release').hidden = true; say('No call right now', 'You will see it here when Kavach starts listening to a call.'); },
+  waiting() { callId = null; nameScam(null); document.body.dataset.level = 'READY'; $('lines').replaceChildren(); $('live').hidden = true; $('release').hidden = true; say('No call right now', 'You will see it here when Kavach starts listening to a call.'); },
   snapshot(m) {
     callId = m.id; document.body.dataset.level = m.level; nameScam(m.scam); $('live').hidden = false;
     $('lines').replaceChildren(); m.lines.forEach(addLine); $('release').hidden = !m.paused;
