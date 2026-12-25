@@ -38,7 +38,8 @@ KEEP_TALKING = "Hang up now. Do not pay. Tell your family about this call."
 # Isolation is the scammer's main tool. A sentence such as "do not pay or tell family" must never reach the person.
 _SILENCING = re.compile(
     r"(?:\b(?:do not|don'?t|never|not|without)\b[^.;!?|]*\b(?:tell|inform|call|contact|speak|talk)\w*[^.;!?|]*"
-    r"\b(?:family|anyone|anybody|someone|relatives?|police|son|daughter|husband|wife|1930)\b)"
+    r"\b(?:family|anyone|anybody|someone|no one|nobody|relatives?|police|son|daughter|husband|wife|1930)\b)"
+    r"|\b(?:tell|inform|call|contact)\w* (?:no one|nobody)\b"
     r"|\b(?:family|kisi|ghar)\b[^.;!?|]{0,20}\b(?:mat|nahi)\b\s*(?:bata|bol)|(?:परिवार|किसी|घर)[^।.;!?|]{0,20}(?:मत|नहीं) (?:बता|बोल)",
     re.I)
 _ABOUT_CODES = re.compile(r"\b(?:otp|pin|cvv|codes?|password|card|number|details?)\b|ओटीपी|पिन|कोड|पासवर्ड", re.I)
