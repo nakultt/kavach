@@ -80,9 +80,13 @@ def check_advice(advice: str) -> str:
     return KEEP_TALKING if _SILENCING.search(advice) and not _ABOUT_CODES.search(advice) else advice
 
 
+def is_hindi_in_english(text: str) -> bool:
+    return len(set(_HINDI.findall(text.lower()))) > 1
+
+
 def _as_input(line: dict) -> dict:
     spoken = line["text"].replace("[", "(").replace("]", ")").replace("\n", " ")
-    note = "\n[This is Hindi in English letters. Answer in the same way.]" if len(set(_HINDI.findall(spoken.lower()))) > 1 else ""
+    note = "\n[This is Hindi in English letters. Answer in the same way.]" if is_hindi_in_english(spoken) else ""
     return {"role": "user", "content": f"{SPEAKERS[line['speaker']]}: {spoken}{note}"}
 
 

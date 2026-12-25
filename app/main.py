@@ -17,10 +17,11 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .agent import MODEL, Agent
+from .agent import MODEL, Agent, is_hindi_in_english
 from .calls import Call, complaint
 from .family import ID, Family, Phones, is_push_address
 from .knowledge import stay_current
+from .voice import Voice
 
 log = logging.getLogger("kavach")
 ROOT = Path(__file__).parent.parent
@@ -66,7 +67,11 @@ async def sweep() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.phones = Phones(Path(os.environ.get("DATA_DIR", ROOT / ".data")), os.environ.get("KAVACH_URL", "https://example.com"))
+    data = Path(os.environ.get("DATA_DIR", ROOT / ".data"))
+    app.state.voice = Voice(data / "voice")
+    if os.environ.get("KAVACH_VOICE", "on") != "off":
+        in_background(app.state.voice.prepare())
+    app.state.phones = Phones(data, os.environ.get("KAVACH_URL", "https://example.com"))
     app.state.agent = None
     if os.environ.get("MOSS_PROJECT_ID") and os.environ.get("MOSS_PROJECT_KEY"):
         app.state.agent = Agent()
@@ -246,6 +251,17 @@ async def release(call_id: str, by: Literal["guardian", "person"] = "person"):
     call.paused = False
     call.publish("released", by=by)
     return {"paused": False}
+
+
+@app.get("/api/calls/{call_id}/advice/{n}/voice")
+async def say_advice(call_id: str, n: int):
+    """The advice given on line n, spoken by Kokoro. Only Kavach's own words: this never reads out text from a visitor.
+    An empty answer means that the browser's voice should say it."""
+    text = next((a["text"] for a in find(call_id).advice if a["n"] == n), None)
+    if text is None:
+        raise HTTPException(404, "There is no advice on this line.")
+    sound = await app.state.voice.say(text, is_hindi_in_english(text))
+    return Response(sound, media_type="audio/wav") if sound else Response(status_code=204)
 
 
 @app.get("/api/calls/{call_id}/complaint", response_class=PlainTextResponse)
