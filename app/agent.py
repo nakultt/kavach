@@ -17,6 +17,8 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import httpx
+import moss.inference as moss_sdk
 from moss import MossInference
 from moss.inference import InferenceError, ResponseFunctionToolCall
 
@@ -27,6 +29,9 @@ from .prompts import ACTION, TOOLS
 
 log = logging.getLogger("kavach")
 MODEL = os.environ.get("KAVACH_MODEL", "moss/fastlane-1")
+# The SDK drops a connection after 5 idle seconds and has no option for it. People pause longer than that on a call,
+# and connecting again made the first token take about 250 ms instead of 100.
+moss_sdk._LIMITS = httpx.Limits(max_connections=1000, max_keepalive_connections=100, keepalive_expiry=45)
 PATIENCE = 2.5  # seconds without a word from Moss before the fixed rules take over; it usually needs 0.1
 FALLBACK = "Do not pay, share a code or install anything. Hang up and call someone you trust."
 KEEP_TALKING = "Hang up now. Do not pay. Tell your family about this call."

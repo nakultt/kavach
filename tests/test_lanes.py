@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from moss import MossInference
 from moss.inference import InferenceError, Response, ResponseFunctionToolCall, ResponseUsage
 from standin import ScriptedMoss
 
@@ -90,6 +91,11 @@ async def test_the_family_is_alerted_even_if_the_action_lane_fails(failure):
 
     call = await play(Failing(["STOP|Hang up."]), "Transfer two lakh now")
     assert call.paused and len(call.alerts) == 1
+
+
+async def test_the_connection_outlives_a_pause_in_the_call():
+    async with MossInference("id", "key") as client:
+        assert client._pool()._transport._pool._keepalive_expiry == 45
 
 
 # Starting before the line is finished

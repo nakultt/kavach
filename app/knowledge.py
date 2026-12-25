@@ -20,6 +20,10 @@ FILE = Path(__file__).parent.parent / "data" / "playbooks.json"
 PROMPT_LIMIT = 24_000  # characters of playbooks to keep in the prompt; above this, Moss searches the index
 REFRESH = 600  # seconds between looks for new playbooks in the index
 DETAILS = ("name", "source", "link")
+# Moss caches a prompt in blocks of 64 tokens, and a line with more than 64 uncached tokens took about 25 ms longer.
+# This sentence repeats the rule that matters most, and its length makes the prompt end just after a full block.
+# After a change to the prompt or the playbooks, look at "lines_over_one_block" in scripts/bench.py: it should stay low.
+CLOSING = "Now judge each line of the call. Reply with exactly one line, in one of the three forms above."
 
 
 class Playbooks:
@@ -48,7 +52,7 @@ class Playbooks:
         if not self.by_id:
             return {"instructions": VOICE, "retrieve": False}
         if len(self.text) <= self.limit:
-            return {"instructions": f"{VOICE}\n\nPlaybooks:\n{self.text}", "retrieve": False}
+            return {"instructions": f"{VOICE}\n\nPlaybooks:\n{self.text}\n\n{CLOSING}", "retrieve": False}
         return {"instructions": VOICE, "indexes": [INDEX]}
 
     def describe(self, playbook_id: str) -> dict | None:

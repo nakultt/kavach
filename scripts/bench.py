@@ -96,6 +96,8 @@ async def main():
         "genuine_calls_no_action": f"{sum(r['acted'] for r in fine)}/{len(fine)}",
         **{f"{k}_p50_p95": [percentile(column(k), 50), percentile(column(k), 95)] for k in ("ttft_ms", "useful_ms", "total_ms")},
         "ttft_under_200ms": f"{sum(t < 200 for t in column('ttft_ms'))}/{len(column('ttft_ms'))}",
+        # Moss caches in blocks of 64 tokens. Lines with more than one block to read take about 25 ms longer.
+        "lines_over_one_block": f"{sum(t.get('input_tokens', 0) - t.get('cached_tokens', 0) > 64 for t in agent.timings)}/{len(agent.timings)}",
         "cost_usd": round(cost, 4),
         "cost_per_call_usd": round(cost / len(rows), 5),
     }
