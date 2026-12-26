@@ -114,7 +114,7 @@ For comparison, the smallest possible request to the model took 69 ms from the s
 | Same, an hour later, newest version | 96 ms | 114 ms | 107 of 125 lines | 125 of 125 |
 | Three live calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
 
-**A spoken answer takes longer than a first token.** The AI caller starts to speak 1.0 to 1.8 seconds after the person's last word (11 turns, laptop, scripted speech recogniser). Kavach waits about 1 second without new words to be sure that the person has finished, or 0.65 seconds if the browser marks the words as final. Meanwhile it already prepares the answer and its voice.
+**A spoken answer takes longer than a first token.** The AI caller starts to speak 0.52 to 0.55 seconds after the person's last word (nine turns, laptop, scripted speech recogniser). Before a change on 26 Dec it was 1.0 to 2.1 seconds. Half a second is the shortest wait that Kavach allows, in case the person goes on. After an answer that sounds unfinished it waits longer, 1.4 seconds in one turn. The reply begins with a word whose sound was made in advance, and the rest of the sentence is made while that word is heard.
 
 The app shows two more numbers live: the wait after a line ends, and the time from the last spoken word to advice on screen, speech recognition included. The second has not been measured with a real microphone yet.
 

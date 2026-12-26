@@ -12,7 +12,8 @@ import os
 import re
 import wave
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -64,10 +65,12 @@ class Voice:
     def __init__(self, folder: Path, files: dict[str, str] = FILES):
         self.folder, self.files, self.engine = folder, files, None
         self._thread = ThreadPoolExecutor(1)  # one sentence at a time, so that speech never crowds out the calls
-        self._done: OrderedDict[tuple, asyncio.Future] = OrderedDict()
+        self._done: OrderedDict[tuple, tuple[Future, asyncio.Future]] = OrderedDict()  # the job in the thread, and its sound
+        self._kept: dict[tuple, bytes] = {}
 
-    async def prepare(self) -> None:
-        """Fetch the model once, load it and say one word, so that the first real sentence is not the slow one."""
+    async def prepare(self, often: dict[str, Iterable[str]] = {}) -> None:
+        """Fetch the model once, load it and say one word, so that the first real sentence is not the slow one.
+        `often`: what each voice says so often that its sound is made now and kept."""
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=60) as web:
                 for name, wanted in self.files.items():
@@ -75,6 +78,10 @@ class Voice:
             loop = asyncio.get_running_loop()
             self.engine = await loop.run_in_executor(self._thread, self._load)
             log.info("Kokoro is ready.")
+            for voice, texts in often.items():
+                for text in texts:
+                    if sound := await self.say(text, voice=voice):
+                        self._kept[self._key(text, voice)] = sound
         except Exception as error:  # whatever is wrong with the voice, the calls must go on
             log.warning("Kokoro is not available, so the browser's voice is used: %s: %s", type(error).__name__, error)
 
@@ -109,6 +116,10 @@ class Voice:
         engine.create("Ready.", voice=ENGLISH)
         return engine
 
+    @staticmethod
+    def _key(text: str, voice: str) -> tuple:
+        return text, voice, "en-gb"
+
     def make(self, text: str, voice: str, language: str) -> bytes:
         return to_wav(*self.engine.create(spoken(text), voice=voice, lang=language))
 
@@ -119,13 +130,22 @@ class Voice:
         if not self.engine or not chosen:
             return None
         key = (text, *chosen)
+        if key in self._kept:
+            return self._kept[key]
         if key not in self._done:
-            self._done[key] = asyncio.get_running_loop().run_in_executor(self._thread, self.make, text, *chosen)
+            job = self._thread.submit(self.make, text, *chosen)
+            self._done[key] = job, asyncio.wrap_future(job)
             while len(self._done) > KEEP:
                 self._done.popitem(last=False)
         try:
-            return await asyncio.shield(self._done[key])
+            return await asyncio.shield(self._done[key][1])
         except Exception as error:
             self._done.pop(key, None)
             log.warning("Kokoro could not say a sentence: %s", type(error).__name__)
             return None
+
+    def drop(self, text: str, voice: str) -> None:
+        """Nobody needs this sound any more. If it is being made already, it is finished."""
+        key = self._key(text, voice)
+        if key in self._done and self._done[key][0].cancel():
+            del self._done[key]

@@ -10,7 +10,7 @@ from app import agent as agent_module
 from app import main
 from app.agent import Agent
 from app.calls import Call
-from app.practice import ROLES, Practice, pick_role, to_messages
+from app.practice import OPENERS, ROLES, STAGE, Practice, pick_role, pieces, to_messages
 from standin import FAMILY, PushService, ScriptedMoss
 
 PICKED_UP = {"role": "user", "content": "(The person picks up the phone.)"}
@@ -22,7 +22,10 @@ class Speaker:
     """Stands in for Kokoro: the sound names the voice and the words."""
 
     def __init__(self):
-        self.said = []
+        self.said, self.dropped = [], []
+
+    def drop(self, text, voice):
+        self.dropped.append(text)
 
     async def say(self, text, hindi_in_english=False, voice=None):
         self.said.append(text)
@@ -99,9 +102,11 @@ async def test_a_sentence_can_be_spoken_before_the_next_one_is_written():
     more = asyncio.Event()
     _, practice = caller(["I am calling from ", "your bank. Your ", more, "account is blocked."])
     speech = practice.speak([], "", False)
-    assert await asyncio.wait_for(anext(speech), 1) == {"n": 0, "text": "I am calling from your bank.", "over": False}
+    assert await asyncio.wait_for(anext(speech), 1) == {
+        "n": 0, "text": "I am calling from your bank.", "parts": ["I am calling from your bank."], "over": False}
     more.set()
-    assert [part async for part in speech] == [{"n": 1, "text": "Your account is blocked.", "over": False}]
+    assert [part async for part in speech] == [
+        {"n": 1, "text": "Your account is blocked.", "parts": ["Your account is blocked."], "over": False}]
 
 
 @pytest.mark.parametrize("written, spoken", [
@@ -198,6 +203,73 @@ async def test_the_caller_starts_on_an_answer_early_and_its_voice_too():
     assert len(moss.asked) == 1
 
 
+async def test_the_first_sound_is_ready_before_the_sentence_is_written():
+    rest = asyncio.Event()
+    _, practice = caller(["Listen, your ", rest, "account is blocked. Pay now."])
+    practice.think_ahead([], "Who is this")
+    await asyncio.wait_for(practice.prepared(), 1)
+    assert practice._voice.said == ["Listen,"]
+    rest.set()
+    await asyncio.sleep(0.01)
+    assert practice._voice.said == ["Listen,", "your account is blocked."]  # it is made while the first word is heard
+
+
+async def test_an_opener_without_a_comma_has_a_ready_made_sound_too():
+    _, practice = caller(["Thank", " you", " for", " confirming that payment."])
+    practice.think_ahead([], "It was mine")
+    await asyncio.wait_for(practice.prepared(), 1)
+    await asyncio.sleep(0.01)
+    assert practice._voice.said == ["Thank you,", "for confirming that payment."]
+
+
+async def test_nobody_waits_for_an_early_start_that_is_dropped_or_fails():
+    _, practice = caller([asyncio.Event()], [InferenceError("down", type="server_error")])
+    practice.think_ahead([], "Who is")
+    waiting = asyncio.create_task(practice.prepared())
+    await asyncio.sleep(0)
+    practice.think_ahead([], "Who is this")
+    await asyncio.wait_for(waiting, 1)
+    await asyncio.wait_for(practice.prepared(), 1)
+
+
+async def test_an_early_start_that_is_replaced_at_once_keeps_nobody_waiting():
+    _, practice = caller(["Bye."], ["Bye."])
+    practice.think_ahead([], "Who is")
+    replaced = practice._draft
+    practice.think_ahead([], "Who is this")
+    await asyncio.wait_for(replaced.ready.wait(), 1)
+
+
+async def test_the_voice_does_not_finish_what_nobody_will_hear():
+    _, practice = caller(["Listen, your account is blocked. Pay now."], ["No, it is not."])
+    practice.think_ahead([], "Who is")
+    await asyncio.sleep(0.01)
+    practice.think_ahead([], "Who is this")
+    assert practice._voice.dropped == ["Listen,", "your account is blocked."]
+
+
+@pytest.mark.parametrize("sentence, parts", [
+    ("Listen, your card is blocked.", ["Listen,", "your card is blocked."]),
+    ("I see, your KYC has expired and the account will be blocked tonight.", ["I see,", "your KYC has expired,", "and the account will be blocked tonight."]),
+    ("Did you make a payment of two thousand rupees at a petrol pump this morning?", ["Did you make a payment,", "of two thousand rupees at a petrol pump this morning?"]),
+    ("Right, if you do not pay, the police will come to your house today.", ["Right,", "if you do not pay,", "the police will come to your house today."]),
+    ("Thank you for confirming that payment.", ["Thank you,", "for confirming that payment."]),
+    ("Right now your card is blocked.", ["Right now your card is blocked."]),
+    ("Is this the owner of this number?", ["Is this the owner of this number?"]),
+    ("Yes, was the payment of eighteen hundred rupees yours?", ["Yes,", "was the payment of eighteen hundred rupees yours?"]),
+    ("Listening is all that I ask.", ["Listening is all that I ask."]),
+    ("Was the eighteen hundred rupee petrol payment in Nashik this morning yours?", ["Was the eighteen hundred rupee petrol payment,", "in Nashik this morning yours?"]),
+    ("This strange sentence simply never offers anybody one single good place.", ["This strange sentence simply never offers anybody one single good place."]),
+], ids=["an opener", "a long one after it", "a long question", "a comma", "an opener without a comma", "not one either", "a short one", "eight words", "not an opener", "a later place", "no place"])
+def test_a_sentence_is_spoken_in_parts(sentence, parts):
+    assert pieces(sentence) == parts
+    assert " ".join(parts).replace(",", "").split() == sentence.replace(",", "").split()  # nothing is lost
+
+
+def test_the_caller_is_told_to_begin_with_a_word_that_is_ready():
+    assert all(opener in STAGE for opener in OPENERS)
+
+
 async def test_an_early_start_is_dropped_when_the_person_goes_on():
     moss, practice = caller("I am from your bank.", "The name is Arjun Mehta.")
     practice.think_ahead([], "Who is this")
@@ -227,7 +299,8 @@ async def test_a_caller_who_does_not_start_is_asked_once_more(monkeypatch):
     monkeypatch.setattr(agent_module, "PATIENCE", 0.05)
     silence = [asyncio.Event()]
     moss, practice = caller(silence, "Good morning to you.")
-    assert await said(practice) == [{"n": 0, "text": "Good morning to you.", "over": False}] and len(moss.asked) == 2
+    assert await said(practice) == [
+        {"n": 0, "text": "Good morning to you.", "parts": ["Good morning to you."], "over": False}] and len(moss.asked) == 2
     moss, practice = caller(silence, silence, "Never asked.")
     assert await said(practice) == [{"text": "", "over": True}] and len(moss.asked) == 2
     moss, practice = caller(["Good mor", *silence], [])  # half a word is not worth saying
@@ -312,7 +385,7 @@ def test_the_caller_hears_the_whole_call_and_every_silence(web):
     call = PracticeCall(web, ["Good morning to you.", "Are you still there?"], ["SAFE"] * 2, "bank")
     call.say("caller", call.turn()[0]["text"])
     call.say("person", "Who is this?")
-    assert call.turn(silent=True) == [{"n": 1, "text": "Are you still there?", "over": False}]
+    assert [part["text"] for part in call.turn(silent=True)] == ["Are you still there?"]
     assert call.moss.asked[1] == [PICKED_UP, {"role": "assistant", "content": "Good morning to you."},
                                   {"role": "user", "content": f"Who is this? {NO_ANSWER}"}]
 
@@ -390,6 +463,12 @@ def test_every_sentence_is_spoken_in_the_callers_voice(web):
     sound = web.get(f"{call.path}/practice/voice/1")
     assert sound.headers["content-type"] == "audio/wav" and sound.content == b"hm_omega: Your account is blocked."
     assert web.get(f"{call.path}/practice/voice/2").status_code == 404
+
+    call = PracticeCall(web, ["Listen, your account is blocked."])
+    call.turn()
+    sounds = [web.get(f"{call.path}/practice/voice/0?part={part}") for part in range(3)]
+    assert [sound.content for sound in sounds[:2]] == [b"hm_omega: Listen,", b"hm_omega: your account is blocked."]
+    assert sounds[2].status_code == 404
 
 
 @pytest.mark.parametrize("who, alerts", [(None, 1), ("police", 0)])

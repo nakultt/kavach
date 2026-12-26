@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import threading
 import wave
 from io import BytesIO
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.voice import CALLER, ENGLISH, FILES, HINDI, Voice, pick, spoken
+from app.voice import CALLER, ENGLISH, FILES, HINDI, KEEP, Voice, pick, spoken
 
 ROOT = Path(__file__).parent.parent
 CLIPS = ROOT / "static" / "voice"
@@ -126,3 +127,27 @@ def test_the_clips_match_the_samples_and_the_scam_names():
     made = json.loads((CLIPS / "clips.json").read_text(encoding="utf-8"))
     assert made == {name: text for name, (text, *_) in maker.wanted().items()}, "Run scripts/make_clips.py"
     assert all((CLIPS / f"{name}.mp3").stat().st_size > 2000 for name in made)
+
+
+async def test_the_openers_are_ready_from_the_start_and_stay_ready(tmp_path, monkeypatch):
+    voice, engine = Voice(tmp_path, files={}), Engine()
+    monkeypatch.setattr(voice, "_load", lambda: engine)
+    await voice.prepare({CALLER: ["Listen,"]})
+    made = len(engine.said)
+    for n in range(KEEP + 5):
+        await voice.say(f"Sentence number {n}.")
+    assert await voice.say("Listen,", voice=CALLER) and len(engine.said) == made + KEEP + 5  # not made again
+
+
+async def test_a_sound_that_nobody_needs_is_not_made(tmp_path):
+    voice, go = voice_with(tmp_path), threading.Event()
+    make = voice.engine.create
+    voice.engine.create = lambda *words, **options: go.wait(2) and make(*words, **options)
+    sounds = [asyncio.create_task(voice.say(text, voice=CALLER)) for text in ("One.", "Two.", "Three.")]
+    await asyncio.sleep(0.05)
+    for text in ("One.", "Two."):
+        voice.drop(text, CALLER)  # the first is being made already
+    go.set()
+    assert await sounds[0] and await sounds[2] and sounds[1].cancelled()
+    assert [text for text, *_ in voice.engine.said] == ["One.", "Three."]
+    voice.drop("Never said.", CALLER)

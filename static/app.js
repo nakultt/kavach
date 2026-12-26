@@ -35,7 +35,7 @@ const TYPING = 200; // ms without a key press before Kavach starts checking a ty
 const SPEAK_AGAIN = 6000; // ms between spoken warnings
 const LANGUAGE = 'en-IN'; // the only one that has been tested
 const TARGET = 100; // ms to the first token, our own target; the hackathon asks for 200
-const SETTLE = 350, ANSWER_PAUSE = 650; // ms without new words before the AI caller starts on a reply, and ms more before it says it
+const SETTLE = 250; // ms without new words before the AI caller starts on a reply
 const SILENCE = 15000; // ms before the AI caller asks whether anybody is there
 const ENDINGS = { hangup: 'You hung up.', over: 'The caller hung up.', silence: 'Nobody answered, so the caller hung up.', failed: 'The AI caller stopped answering.' };
 const MIC_ERRORS = {
@@ -396,6 +396,18 @@ function hangUpOrNot() {
   return new Promise(resolve => { $('keep-talking').onclick = () => { $('choice').hidden = true; practice.cut = false; resolve(); }; });
 }
 
+// Plays the parts of a sentence without a gap. Without a sound for one, the browser's voice says the rest.
+async function sayParts(parts, sounds, heard, going) {
+  const all = parts.join(' ').length; let before = 0;
+  for (const [n, part] of parts.entries()) {
+    const url = await sounds[n]; if (!going()) return true;
+    if (!url) { heard(1); return browserSays(parts.slice(n).join(' '), 1); }
+    await play(url, share => heard((before + share * part.length) / all)); URL.revokeObjectURL(url);
+    before += part.length + 1;
+  }
+  return true;
+}
+
 async function startPractice(who, byVoice) {
   const start = ++run; hush(); ear?.stop(); calling(true); await warning;
   const asking = setTimeout(note, 400, 'Allow the microphone in your browser, so that the caller can hear you.');
@@ -423,18 +435,18 @@ async function startPractice(who, byVoice) {
   }
   practice = { steppedIn: false, cut: false, warned: false }; typingBox('answer'); if (!withVoice) $('text').focus();
   practice.talk = converse({
-    answerPause: ANSWER_PAUSE, silence: SILENCE,
+    silence: SILENCE, quiet: () => ear?.quiet() ?? Infinity,
     turn(request) { $('to').textContent = 'The caller is speaking'; return sentences(`${path}/turn`, request); },
     think: answer => api(`${path}/draft`, { answer }).catch(() => {}), // only a head start
-    async speak({ n, text }) {
-      const url = $('sound').checked ? await soundFrom(`${path}/voice/${n}`) : null;
+    async speak({ n, text, parts }) {
+      const sounds = $('sound').checked ? parts.map((_, part) => soundFrom(`${path}/voice/${n}?part=${part}`)) : [];
+      await sounds[0];
       if (!going()) return;
       if (answered) {
         replies.push(performance.now() - answered); answered = null;
         $('replied').hidden = false; $('replied-s').textContent = (middle(replies) / 1000).toFixed(1) + ' s';
       }
-      await perform('caller', text, heard => { if (url) return play(url, heard); heard(1); return browserSays(text, 1); }, going);
-      if (url) URL.revokeObjectURL(url);
+      await perform('caller', text, heard => sayParts(parts, sounds, heard, going), going);
     },
     hear(on) {
       listening = on;

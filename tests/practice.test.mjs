@@ -1,7 +1,7 @@
 // The turns of a practice call, checked with a scripted caller and a clock that the tests move. Run: node --test tests/practice.test.mjs
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
-import { converse, resultOf } from '../static/practice.js';
+import { converse, pauseAfter, resultOf } from '../static/practice.js';
 
 beforeEach(() => { mock.timers.reset(); mock.timers.enable({ apis: ['setTimeout'] }); });
 // Moves the clock in small steps, and lets every promise that is ready run in between.
@@ -11,10 +11,10 @@ const HANGS_UP = { text: '', over: true };
 
 // A call with a scripted caller: each turn is a list of sentences. `log` is everything that happened, in order.
 // A sentence takes 100 ms to say, and a number among them is a pause. check(speaker, text) stands for Kavach, and can take its time.
-function begin(turns, check = async () => {}) {
+function begin(turns, check = async () => {}, options = {}) {
   const log = [], left = [...turns]; let mic = false, switched = 0;
   const talk = converse({
-    answerPause: 700, silence: 15000,
+    pause: () => 700, silence: 15000,
     async *turn({ answer, silent }) {
       log.push(silent ? 'turn, after a silence' : answer ? `turn, after "${answer}"` : 'turn');
       const sentences = left.shift(); let n = 0;
@@ -29,6 +29,7 @@ function begin(turns, check = async () => {}) {
     hear(on) { mic = on; switched++; },
     async sendLine(speaker, text) { log.push(`${speaker}: ${text}`); await check(speaker, text); },
     onEnd: reason => log.push(`end: ${reason}`),
+    ...options,
   });
   return { talk, log, mic: () => mic, switched: () => switched, only: word => log.filter(entry => entry.startsWith(word)) };
 }
@@ -55,6 +56,40 @@ test('an answer is not cut off while words keep coming', async () => {
   talk.answer('to know your name.'); await pass(800);
   assert.deepEqual(only('person'), ['person: I would like to know your name.']);
 });
+
+test('the caller answers when its voice can start, and until then the person can go on', async () => {
+  let ready; const { talk, only, mic } = begin([['Hello.'], ['Bye.']], undefined, { think: () => new Promise(resolve => { ready = resolve; }) });
+  await pass(100); talk.answer('Who is'); await pass(1000);
+  assert.deepEqual(only('person'), []); assert.equal(mic(), true);
+  talk.talking(); await pass(200); talk.answer('this?'); await pass(800); ready(); await pass(0);
+  assert.deepEqual(only('person'), ['person: Who is this?']);
+});
+
+test('a reply that is never ready does not hold up the call', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']], undefined, { think: () => new Promise(() => {}) });
+  await pass(100); talk.answer('Who is this?'); await pass(2500);
+  assert.deepEqual(only('person'), ['person: Who is this?']);
+});
+
+test('the caller does not answer while the microphone still hears a voice, but does not wait for a noisy room', async () => {
+  let quiet = 40; const { talk, only } = begin([['Hello.'], ['Bye.'], ['Bye.']], undefined, { quiet: () => quiet });
+  await pass(100); talk.answer('Who is this?'); await pass(1000);
+  assert.deepEqual(only('person'), []);
+  await pass(800); assert.equal(only('person').length, 1);
+  quiet = 5000; await pass(200); talk.answer('Hello?'); await pass(750); assert.equal(only('person').length, 2);
+});
+
+test('words that have been heard but not sent yet are waited for', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']], undefined, { pause: () => 100 });
+  await pass(100); talk.answer('Who is'); await pass(50); talk.talking(); await pass(400);
+  assert.deepEqual(only('person'), []);
+  talk.answer('this?'); await pass(150); assert.deepEqual(only('person'), ['person: Who is this?']);
+});
+
+for (const [said, finished] of [
+  ['Yes, this is me.', true], ['What do I have to do now', true], ['Where are you calling from', true], ['Yes it is', true], ["I don't know where my card is", true], ['Who is this', true], ['Yes, I am.', true],
+  ['What? I have only one SIM card and', false], ['My name is', false], ['My account number is.', false], ['I live in', false], ['Okay, um', false], ['Because', false], ['It is in the', false],
+]) test(`"${said}" sounds ${finished ? 'finished' : 'unfinished'}`, () => { assert.equal(pauseAfter(said) < 500, finished); });
 
 test('a typed answer is sent at once', async () => {
   const { talk, log } = begin([['Hello.'], ['Bye.']]);

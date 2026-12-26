@@ -21,7 +21,7 @@ from .agent import MODEL, Agent, is_hindi_in_english
 from .calls import Call, complaint
 from .family import ID, Family, Phones, is_push_address
 from .knowledge import stay_current
-from .practice import ROLES, Practice
+from .practice import READY_MADE, ROLES, Practice, pieces
 from .voice import CALLER, Voice
 
 log = logging.getLogger("kavach")
@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     data = Path(os.environ.get("DATA_DIR", ROOT / ".data"))
     app.state.voice = Voice(data / "voice")
     if os.environ.get("KAVACH_VOICE", "on") != "off":
-        in_background(app.state.voice.prepare())
+        in_background(app.state.voice.prepare({CALLER: READY_MADE}))
     app.state.phones = Phones(data, os.environ.get("KAVACH_URL", "https://example.com"))
     app.state.agent = None
     if os.environ.get("MOSS_PROJECT_ID") and os.environ.get("MOSS_PROJECT_KEY"):
@@ -293,11 +293,15 @@ def find_practice(call_id: str) -> Call:
     return call
 
 
-@app.post("/api/calls/{call_id}/practice/draft", status_code=202)
+@app.post("/api/calls/{call_id}/practice/draft")
 async def answer_so_far(call_id: str, said: Answer, request: Request):
-    """The person may have finished. The AI caller starts on its answer, so that it is ready if they have."""
+    """The person may have finished. The AI caller starts on its answer. The reply comes when its voice can start,
+    and until then the page goes on listening."""
     call = find_practice(call_id)
-    return {"started": allowed(request, spare=SPARE) and call.practice.think_ahead(call.lines, said.answer)}
+    started = allowed(request, spare=SPARE) and call.practice.think_ahead(call.lines, said.answer)
+    if started:
+        await call.practice.prepared()
+    return {"started": started}
 
 
 @app.post("/api/calls/{call_id}/practice/turn")
@@ -318,12 +322,13 @@ async def next_turn(call_id: str, said: Answer, request: Request):
 
 
 @app.get("/api/calls/{call_id}/practice/voice/{n}")
-async def say_sentence(call_id: str, n: int):
-    """Sentence n of the AI caller as sound. An empty answer means that the browser's voice should say it."""
+async def say_sentence(call_id: str, n: int, part: int = 0):
+    """One part of sentence n of the AI caller as sound. An empty answer means that the browser's voice should say it."""
     said = find_practice(call_id).practice.said
-    if not 0 <= n < len(said):
+    parts = pieces(said[n]) if 0 <= n < len(said) else []
+    if not 0 <= part < len(parts):
         raise HTTPException(404, "The caller has not said this.")
-    sound = await app.state.voice.say(said[n], voice=CALLER)
+    sound = await app.state.voice.say(parts[part], voice=CALLER)
     return Response(sound, media_type="audio/wav") if sound else Response(status_code=204)
 
 

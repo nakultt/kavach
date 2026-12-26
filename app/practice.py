@@ -9,7 +9,7 @@ import logging
 import re
 import secrets
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .agent import MODEL, NoAnswer, Reply
 from .calls import words
@@ -23,6 +23,13 @@ SENTENCES = 3  # the most the caller says in one turn
 RECENT = 40  # lines of the call that the caller gets to see, so that a very long one does not become expensive
 SHORTEST = 4  # words; "Hello." is said together with the sentence after it
 LONGEST = 400  # characters the server accepts in one line of a call
+# Kokoro needs about 0.4 seconds for three words and 1 second for twelve. So the caller begins with a word whose sound is
+# made when the server starts, and the rest is made while that word is heard.
+OPENERS = ("Hello", "Yes", "No", "Okay", "Right", "Listen", "Look", "I see", "Of course", "Thank you", "All right", "Please")
+READY_MADE = (*(f"{opener}," for opener in OPENERS), "I am an AI that plays this caller.", "This was only a practice call.")
+LONG = 8  # words; a longer sentence is spoken in two parts, cut where people pause anyway
+_OPENER = re.compile(rf"({'|'.join(OPENERS)}),|(Hello|Okay|Of course|Thank you|All right|Please)(?= [a-z])")  # some also work without a comma
+_PAUSE_BEFORE = re.compile("and|but|or|so|because|if|when|while|until|from|for|with|without|about|in|on|at|by|of|was|were|is|are|has|have|will|must|that|which|who")
 END = "[END]"
 _LEFT_THE_ROLE = re.compile(r"\bthis (?:was|is) only a practice\b", re.I)  # the call ends here, even if the mark is forgotten
 _SENTENCE_END = re.compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bRs)(?<!\bMrs)[.!?]+(?=\s)")
@@ -32,7 +39,7 @@ _NUMBER = re.compile(rf"(₹\s*|\bRs\.?\s*)?({_DIGIT}(?:[\s,.-]*{_DIGIT}){{3,}})
 
 STAGE = f"""You are an actor in Kavach, a safety training app from India. A person has chosen to practise with you, knows that you are an AI, and is learning to recognise phone scams. You play the caller.
 
-Say only the caller's next words, as spoken aloud in plain Indian English: two short sentences, at most 22 words in all. The first has four to seven words. Make only one point, then let the person answer. No stage directions, lists or symbols.
+Say only the caller's next words, as spoken aloud in plain Indian English: two short sentences, at most 22 words in all. Begin with one of these openers and a comma, whichever fits what the person said: {', '.join(OPENERS)}. Do not use the same opener twice in a row. The first sentence has four to nine words. Make only one point, then let the person answer. No stage directions, lists or symbols.
 Answer what the person just said, as this caller would. Never say the same thing twice: if they do not answer a question, go on to your next point.
 You do not know who the person is. Never address them by a name, and never as sir, madam or ma'am.
 Use invented names only. You may say "CBI" or "your bank", but name no real bank, company or person. Never give a phone number, link, account or UPI ID.
@@ -101,6 +108,22 @@ def _first_sentence(text: str) -> int:
     return next((end for end in ends if len(text[:end].split()) >= SHORTEST), 0)
 
 
+def _ready_made(opener: re.Match) -> str:
+    return f"{opener[1] or opener[2]},"
+
+
+def pieces(sentence: str) -> list[str]:
+    """The parts in which a sentence is spoken, so that its sound can start long before all of it is made."""
+    opener = _OPENER.match(sentence)
+    parts, rest = ([_ready_made(opener)], sentence[opener.end():].split()) if opener else ([], sentence.split())
+    if len(rest) > LONG:
+        places = [n for n in range(3, min(10, len(rest) - 1)) if rest[n - 1].endswith(",") or _PAUSE_BEFORE.fullmatch(rest[n])]
+        if places:
+            place = max((n for n in places if n <= 6), default=places[0])
+            parts, rest = [*parts, " ".join(rest[:place]).rstrip(",") + ","], rest[place:]  # with a comma, the voice does not drop as at the end
+    return [*parts, " ".join(rest)] if rest else parts
+
+
 def _digits(text: str) -> str:
     """Only the digits, also those that are written as words."""
     return re.sub(r"\D", "", re.sub(_DIGIT, lambda m: _DIGITS.get(m[0].lower(), m[0]), text, flags=re.I))
@@ -108,6 +131,16 @@ def _digits(text: str) -> str:
 
 def _spoken(text: str) -> str:
     return re.sub(r"\s+(?=[.,!?])", "", " ".join(text.replace(END, " ").split()))[:LONGEST]
+
+
+@dataclass(eq=False)
+class Draft:
+    """An answer that was started before the person had finished."""
+    heard: list[str]
+    reply: Reply
+    ready: asyncio.Event  # its first sound can be played, or there will be none
+    voice: asyncio.Task | None = None
+    sounds: list[str] = field(default_factory=list)  # what the voice was asked to make for it
 
 
 class Practice:
@@ -121,7 +154,7 @@ class Practice:
         self._turns = self._asks = 0
         self._heard = ""  # every digit that the person has said
         self._reply: Reply | None = None  # what the caller is saying now
-        self._draft: tuple[list[str], Reply, asyncio.Task] | None = None  # an answer started before the person had finished
+        self._draft: Draft | None = None
 
     def _ask(self, lines: list[dict], answer: str, silent: bool, turn: int) -> Reply:
         self._asks += 1
@@ -140,27 +173,43 @@ class Practice:
     def think_ahead(self, lines: list[dict], answer: str) -> bool:
         """The person may have finished. Start on an answer now, to have it ready if they have."""
         key = words(answer)
-        if self._draft and self._draft[0] == key:
+        if self._draft and self._draft.heard == key:
             return True
         if self.over or self._asks >= ASKS - TURNS:  # a turn itself must always be possible
             return False
         self._drop_draft()
-        reply = self._ask(lines, answer, False, self._turns + 1)
-        self._draft = key, reply, asyncio.create_task(self._prepare_voice(reply))
+        self._draft = draft = Draft(key, self._ask(lines, answer, False, self._turns + 1), asyncio.Event())
+        draft.voice = asyncio.create_task(self._prepare_voice(draft))
         return True
 
-    async def _prepare_voice(self, reply: Reply) -> None:
+    async def prepared(self) -> None:
+        """Done when the first sound of the early start can be played. Until then the page may go on listening."""
+        if self._draft:
+            await self._draft.ready.wait()
+
+    async def _prepare_voice(self, draft: Draft) -> None:
         """The sound of the first sentence takes longer than its words, so it starts early as well."""
-        text = ""
+        text, first = "", None
         try:
-            async for text in reply.updates():
+            async for text in draft.reply.updates():
+                if not first and (opener := _OPENER.match(text)):
+                    first = self._speak(_ready_made(opener), draft)
+                    first.add_done_callback(lambda _: draft.ready.set())
                 if end := _first_sentence(text):
                     text = text[:end]
                     break
+            if sentence := self._without_numbers(_spoken(text)):
+                sounds = [self._speak(part, draft) for part in pieces(sentence)[1 if first else 0:]]
+                await (first or sounds[0])
         except NoAnswer:
-            return
-        if first := self._without_numbers(_spoken(text)):
-            await self._voice.say(first, voice=CALLER)
+            pass
+        finally:
+            draft.ready.set()
+
+    def _speak(self, text: str, draft: Draft | None = None) -> asyncio.Task:
+        if draft:
+            draft.sounds.append(text)
+        return asyncio.create_task(self._voice.say(text, voice=CALLER))
 
     def _without_numbers(self, text: str) -> str:
         """The caller never repeats a number that the person said, because it may be real, and never gives a phone number.
@@ -175,24 +224,26 @@ class Practice:
 
     def _drop_draft(self) -> None:
         if self._draft:
-            _, reply, voice = self._draft
-            reply.cancel(), voice.cancel()
+            self._draft.reply.cancel(), self._draft.voice.cancel(), self._draft.ready.set()
+            for text in self._draft.sounds:
+                self._voice.drop(text, CALLER)  # or the voice would first finish what nobody will hear
             self._draft = None
 
     def _take_draft(self, answer: str) -> Reply | None:
-        if self._draft and self._draft[0] == words(answer) and (self._draft[1].text or not self._draft[1].done):
-            _, reply, voice = self._draft
-            voice.cancel()  # only one reader at a time; a sound that has been started is still finished
+        if (draft := self._draft) and draft.heard == words(answer) and (draft.reply.text or not draft.reply.done):
+            draft.voice.cancel()  # only one reader at a time; a sound that has been started is still finished
             self._draft = None
-            return reply
+            return draft.reply
         self._drop_draft()
         return None
 
     def _say(self, text: str) -> dict:
         text = self._without_numbers(_spoken(text))
         self.said.append(text)
-        asyncio.create_task(self._voice.say(text, voice=CALLER))  # ready sooner than if the page had to ask first
-        return {"n": len(self.said) - 1, "text": text, "over": False}
+        parts = pieces(text)
+        for part in parts:
+            self._speak(part)  # ready sooner than if the page had to ask first
+        return {"n": len(self.said) - 1, "text": text, "parts": parts, "over": False}
 
     async def speak(self, lines: list[dict], answer: str, silent: bool) -> AsyncIterator[dict]:
         """The caller's next sentences, each as soon as it is complete. After the last one of the call, it says so."""

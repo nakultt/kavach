@@ -99,5 +99,6 @@ export function listen({ lang, settle = SETTLE, onDraft, onLine, onWords = () =>
     stop: () => { flush(); stop(); },
     mute() { if (!muted) { flush(); muted = true; engine?.abort(); } }, // while Kavach itself is speaking
     unmute() { if (muted) { muted = false; begin(); } },
+    quiet: () => lastVoice === null ? Infinity : performance.now() - lastVoice, // ms since the microphone last heard a voice
   };
 }

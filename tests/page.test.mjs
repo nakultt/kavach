@@ -212,3 +212,14 @@ test('the choice to hang up is on the screen and not covered', options, async ()
     return button.contains(document.elementFromPoint(left + width / 2, top + height / 2)) && top + height <= innerHeight`), true, id);
   assert.equal(await js("return document.querySelector('.status').scrollHeight <= document.querySelector('.status').clientHeight"), true, 'nothing hangs out of the card');
 });
+
+test('a sentence in two parts is one line, and both parts are played', options, async () => {
+  await js(`const real = window.fetch, play = HTMLMediaElement.prototype.play; window.asked = []; window.played = 0;
+    window.fetch = (path, request) => /practice.voice/.test(path) ? (asked.push(path.split('/voice/')[1]), Promise.resolve(new Response(new Blob(['x'])))) : real(path, request);
+    HTMLMediaElement.prototype.play = function () { played++; return play.call(this); }`);
+  await practise('bank'); await myTurn(); const before = await js('return played');
+  await type('SAY Listen, your account is blocked.'); await sleep(100); await myTurn();
+  assert.equal(await js('return played') - before, 2);
+  assert.deepEqual(await js('return asked.slice(-2)'), ['1?part=0', '1?part=1']);
+  assert.equal(await js("return document.querySelector('#lines li:last-child p').textContent"), 'Listen, your account is blocked.');
+});

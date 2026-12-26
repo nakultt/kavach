@@ -48,12 +48,13 @@ You know that the caller is an AI. You do not know whether it is a scammer: a su
 
 - **Moss plays the caller too,** in requests of its own with a prompt of its own (`app/practice.py`). The part that judges the call is not told that the caller is an AI, or whom it plays.
 - **It is a demo, not evidence.** The same model plays the caller and judges it. How well Kavach works is measured with the fixed calls below.
-- **The caller answers 1.0 to 1.8 seconds after your last word** (laptop, scripted speech recogniser, 11 turns, without the turns in which Kavach spoke first). About 1 second of this is waiting for more words, to be sure that you have finished, or 0.65 seconds if the browser marks your words as final. Meanwhile Kavach already prepares the answer (first token in about 0.1 seconds) and its voice (about 0.5 seconds for six words).
+- **The caller answers about half a second after your last word:** 0.52 to 0.55 seconds in nine turns (laptop, scripted speech recogniser, three calls on 26 Dec 2026). Before, it was 1.0 to 2.1 seconds. Half a second is the shortest wait that we allow, in case you go on. If your answer sounds unfinished, as in "I have only one card and", it waits longer: 1.4 seconds in one turn.
+- **How it answers so soon.** Moss starts on the reply 0.25 seconds after your last word. The reply begins with a word such as "Listen,", whose sound Kokoro made when the server started, and the rest of the sentence is made while you hear that word. Your microphone stays on until the voice starts, so you can still go on.
 - **It says that it is an AI** when you ask, and stops at once when you say that you are scared or want to stop.
 - **It never repeats a number that you say,** and never gives a phone number. The prompt forbids it, and code removes any that slips through.
 - **Nobody is alerted,** and no complaint can be drafted from it. The page asks you to use made-up details only.
 
-Not tested yet: the live call with a real microphone.
+A real microphone has been tried in one short call only. Long answers and loud rooms are not tested yet.
 
 ## Put it online
 
