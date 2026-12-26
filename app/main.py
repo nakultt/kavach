@@ -99,6 +99,8 @@ async def safe_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"  # a family link must not leak to other sites
+    if not request.url.path.startswith("/static/voice/"):
+        response.headers.setdefault("Cache-Control", "no-cache")  # browsers ask whether the page has changed, and never mix two versions
     return response
 
 

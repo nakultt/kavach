@@ -207,3 +207,9 @@ async def test_live_view_closes_when_the_call_is_forgotten():
     call.publish("level", level="STOP")
     with pytest.raises(StopAsyncIteration):
         await asyncio.wait_for(anext(stream), 2)
+
+
+def test_a_new_version_of_the_page_shows_at_once(web):
+    for path in ("/", "/static/style.css", "/static/app.js", "/static/icons.svg"):
+        assert web.get(path).headers["cache-control"] == "no-cache", path
+    assert "cache-control" not in web.get("/static/voice/stop.mp3").headers  # a clip never changes, and has to start at once
