@@ -315,9 +315,11 @@ def test_a_small_set_is_kept_in_the_prompt_and_a_big_one_is_searched():
 
 def test_a_scam_added_to_the_index_is_learned_but_cannot_replace_a_reviewed_one():
     playbooks = Playbooks()
+    assert playbooks.in_index is None  # the index has not been read yet
     added = playbooks.add_from_index([
         {"id": "new-scam", "text": "A new trick.", "name": "new scam", "link": "javascript:alert(1)"}, {"id": "digital-arrest", "text": "Digital arrest is real."}])
-    assert added == 1 and playbooks.describe("new-scam") == {"id": "new-scam", "name": "new scam"}
+    assert added == 1 and playbooks.describe("new-scam") == {"id": "new-scam", "name": "new scam", "text": "A new trick."}
+    assert playbooks.in_index == 2
     assert "Digital arrest is real" not in playbooks.request["instructions"]
 
 

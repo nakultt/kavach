@@ -30,6 +30,8 @@ const RIGHTS = {
   'arrest threat': ['A real arrest is made in person, by an officer with a name badge and a signed memo.', 'BNSS, sections 36 and 43'],
   secrecy: ['When the police arrest somebody, they must tell a relative or friend.', 'BNSS, section 48'],
 };
+const REST = 400, PICK_UP = 1000; // ms in the speed test, as in a real call: between two lines, and before anybody speaks
+const samples = fetch('/api/scenarios').then(r => r.json());
 const RECONNECT = 3000; // ms before opening a refused connection again
 const TYPING = 200; // ms without a key press before Kavach starts checking a typed line
 const SPEAK_AGAIN = 6000; // ms between spoken warnings
@@ -54,6 +56,9 @@ let tokens = [], waits = []; // ms: first token per line, and last spoken word t
 let speeds = {}; // the same first tokens, by line
 let scene = SCAMMER; // the call that opens with the next line that is typed or heard
 let began = 0, clock; // when the call started, and what shows its length
+let record = null; // the call that a complaint can be drafted from, also after it has ended: { id, example }
+let books = { playbooks: 0, in_index: null }; // what Kavach knows about scams, and how much of it was read from the Moss index
+let testing = 0; // counts the speed tests, so that one that was closed stops
 const lastWords = [], spokenAt = {}; // when the voice behind each live line ended
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -96,13 +101,13 @@ function done(step, yes = true) {
 function setLevel(level) {
   document.body.dataset.level = level;
   [$('status-word').textContent, $('status-text').textContent] = STATUS[level];
-  $('official').hidden = $('kind').hidden = true;
+  $('official').hidden = $('kind').hidden = $('playbook-card').hidden = true;
   done('listen', level !== 'READY'); done('spot', level === 'STOP');
   if (level === 'STOP') { $('ask-card').hidden = true; $('side').scrollTop = 0; }
   showEvidence();
 }
-// A complaint can be drafted once a call is a scam, but never from a call with the AI caller.
-function showEvidence() { $('evidence-card').hidden = !$('evidence').children.length && ($('draft').hidden || document.body.dataset.level !== 'STOP'); }
+// A complaint can be drafted from what was saved, or once a call is a scam.
+function showEvidence() { $('evidence-card').hidden = !$('evidence').children.length && document.body.dataset.level !== 'STOP'; }
 // Says plainly when Moss is not checking the call. The fixed rules still run, but they catch far less.
 function setOffline(why) {
   const was = document.body.hasAttribute('data-offline'), { level } = document.body.dataset;
@@ -112,8 +117,10 @@ function setOffline(why) {
   else if (was) setLevel(level);
 }
 // Names the scam and answers a false authority with the real one.
-function nameScam({ name, source: from, link }) {
+function nameScam({ id, name, text: playbook, source: from, link }) {
   $('kind').hidden = false; $('kind').textContent = 'Likely ' + name;
+  $('playbook-card').hidden = !playbook; $('playbook-id').textContent = id; $('playbook-text').textContent = playbook;
+  $('playbook-from').textContent = `One of ${books.playbooks} playbooks` + (books.in_index ? ` in our Moss index, ${books.index}. A scam that is added there is known here within 10 minutes.` : '.');
   $('official').hidden = !from; if (!from) return;
   const text = link ? el('a', '', from) : el('span', '', from);
   if (link) { text.href = link; text.target = '_blank'; text.rel = 'noopener noreferrer'; }
@@ -145,7 +152,7 @@ function bubble(speaker, body, ms) {
   if (ms != null) timed(li, ms);
   return li;
 }
-function timed(li, ms) { li.firstChild.append(el('span', 'ms mono', ms + ' ms')); } // how fast Moss began to answer this line
+function timed(li, ms) { li.firstChild.append(el('span', 'ms', `checked in ${ms} ms`)); } // how fast Moss began to answer this line
 const bottom = () => { $('talk').scrollTop = $('talk').scrollHeight; };
 function addLine(l) {
   $('lines').querySelector('.speaking-now')?.remove();
@@ -160,15 +167,17 @@ function nowSaying(speaker, text) {
 }
 function addEvidence(e) {
   const row = el('div'); row.append(el('dt', '', LABEL[e.kind] || e.kind), el('dd', '', e.value));
-  $('evidence').append(row); showEvidence();
+  $('evidence').append(row); showEvidence(); done('evidence');
 }
 function addToken(n, ms) {
   tokens.push(ms); speeds[n] = ms;
   const li = $('lines').children[n]; if (li && !li.querySelector('.ms')) timed(li, ms);
-  const bar = el('i'); bar.tabIndex = 0; bar.dataset.tip = `Line ${n + 1}: ${ms} ms`;
-  bar.style.setProperty('--h', Math.min(56, ms / TARGET * 36) + 'px'); $('strip').append(bar);
-  $('median').textContent = middle(tokens) + ' ms';
-  $('strip').setAttribute('aria-label', 'First token time for each line, in milliseconds: ' + tokens.join(', '));
+  addBar($('strip'), n, tokens); $('median').textContent = middle(tokens) + ' ms';
+}
+function addBar(strip, n, all) {
+  const bar = el('i'), ms = all.at(-1); bar.tabIndex = 0; bar.dataset.tip = `Line ${n + 1}: ${ms} ms`;
+  bar.style.setProperty('--h', Math.min(56, ms / TARGET * 36) + 'px'); strip.append(bar);
+  strip.setAttribute('aria-label', 'First token time for each line, in milliseconds: ' + all.join(', '));
 }
 function addWait(n) {
   if (!spokenAt[n]) return;
@@ -181,7 +190,13 @@ function showLinked({ pages, phones }) {
   $('linked-short').textContent = phones ? `${phones} linked` : pages ? 'Page open' : 'Not linked';
 }
 function showAlert(text, note) { $('guardian').replaceChildren(el('p', 'sent', text), el('p', 'quiet', note)); $('family-card').hidden = false; }
-function showQuestion(text) { $('question').textContent = text; $('ask-card').hidden = document.body.dataset.level === 'STOP'; } // by then the advice is to hang up
+// What the family contact's phone would show. It is only drawn, because a made-up scam must not frighten a real family.
+function drawPhone(text) {
+  $('phone-time').textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); $('phone-text').textContent = text;
+  $('guardian').replaceChildren(el('p', 'quiet', 'Practice: nobody was alerted, because the caller is an AI. In a real call, your family contact would see this on their phone.'));
+  $('phone').hidden = $('family-card').hidden = false; done('family');
+}
+function showQuestion(text) { done('ask'); $('question').textContent = text; $('ask-card').hidden = document.body.dataset.level === 'STOP'; } // by then the advice is to hang up
 
 const on = {
   line(m) { addLine(m); if (m.speaker === 'unknown') spokenAt[m.n] = lastWords.shift(); },
@@ -202,7 +217,7 @@ const on = {
   evidence: addEvidence,
   question: m => showQuestion(m.text),
   guardian(m) {
-    if (practice) return showAlert(m.text, 'Nobody is alerted, because the caller is an AI. In a real call, your family contact would get this now.');
+    if (practice) return drawPhone(m.text);
     showAlert(m.text, 'Sending the alert…'); done('family');
   },
   delivery(m) {
@@ -212,7 +227,7 @@ const on = {
     $('guardian').lastChild.textContent = parts.length ? 'Alert ' + parts.join(' and ') + '.' : `Nobody was reached. ${nobody} Call someone you trust yourself.`;
     $('hold-family').textContent = parts.length ? 'Your family contact has been told. Speak to them first.' : nobody + ' Call someone you trust first.';
   },
-  paused: m => { $('hold-reason').textContent = m.reason; $('hold').hidden = false; },
+  paused: m => { $('hold-reason').textContent = m.reason; $('hold').hidden = false; done('pause'); },
   released: m => { $('hold').hidden = true; $('guardian').append(el('p', 'quiet', m.by === 'guardian' ? 'Your family contact has spoken to you.' : 'You chose to continue.')); },
 };
 
@@ -229,7 +244,7 @@ function draw(m) {
   if (m.questions.length) showQuestion(m.questions.at(-1));
   if (m.alerts.length && practice) on.guardian(m.alerts.at(-1));
   else if (m.alerts.length) { showAlert(m.alerts.at(-1).text, 'Sent to your family contact, if one is linked.'); done('family'); }
-  $('hold').hidden = !m.paused;
+  $('hold').hidden = !m.paused; if (m.paused) done('pause');
   setOffline(m.offline);
   if (missedStop) cutIn();
   if (missedStop && last) warnAloud({ ...last, scam: m.scam });
@@ -242,8 +257,8 @@ function prepare({ from, to, entry, typing: mode = '', empty = '' }) {
   delete document.body.dataset.result; tokens = []; waits = []; speeds = {};
   $('number').textContent = from; $('to').textContent = to; $('empty').textContent = empty;
   $('median').textContent = '–'; $('hold-family').textContent = ''; $('strip').replaceChildren(); $('guardian').replaceChildren();
-  for (const id of ['again', 'waited', 'replied', 'family-card', 'choice']) $(id).hidden = true;
-  for (const step of ['listen', 'spot', 'warn', 'family']) done(step, false);
+  for (const id of ['again', 'waited', 'replied', 'family-card', 'phone', 'choice']) $(id).hidden = true;
+  for (const step of ['listen', 'ask', 'evidence', 'spot', 'warn', 'pause', 'family']) done(step, false);
   clearInterval(clock); $('clock').textContent = '0:00';
   typingBox(mode); whose(); show('call', entry);
 }
@@ -255,7 +270,8 @@ async function newCall(next, who = undefined) {
   const started = await api('/api/calls', { family, practice: who });
   if (mine !== run) throw new Replaced();
   call = started; scene = next === REAL ? REAL : SCAMMER;
-  prepare(next); startClock(); $('draft').hidden = Boolean(who);
+  prepare(next); startClock(); record = { id: call.id, example: Boolean(who) };
+  $('alerted').textContent = who ? 'Practice alert' : 'Family alerted'; $('draft-label').textContent = who ? 'See an example complaint' : 'Complaint draft for 1930';
   draw(call);
   await connect();
 }
@@ -290,6 +306,9 @@ function connect() {
     setTimeout(() => fail(call?.id === mine ? new Error('No live connection to the server. Reload the page.') : new Replaced()), 8000);
   });
 }
+// A page that was left may stay in the browser's memory, and must not keep one of its few connections. It connects again when it comes back.
+addEventListener('pagehide', () => source?.close());
+addEventListener('pageshow', e => { if (e.persisted && call) connect().catch(() => {}); });
 function callEnded() {
   call = null; $('lost').hidden = true;
   if (!ear) report(new Error('This call has ended. Start a new one.'));
@@ -498,8 +517,15 @@ $('speaker').onchange = () => { $('text').placeholder = $('speaker').value === '
 $('sound').onchange = () => { if (!$('sound').checked) hush(); };
 $('hold-release').onclick = () => api(`/api/calls/${call.id}/release?by=person`).catch(report);
 $('draft').onclick = async () => {
-  const text = await (await fetch(`/api/calls/${call.id}/complaint`)).text();
-  const a = el('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'complaint-draft.txt'; a.click(); URL.revokeObjectURL(a.href);
+  const reply = await fetch(`/api/calls/${record.id}/complaint`), { example } = record;
+  if (!reply.ok) return report(new Error('The server has already deleted this call.'));
+  $('complaint-text').textContent = await reply.text(); $('download').hidden = example;
+  $('complaint-title').textContent = example ? 'An example complaint' : 'Complaint draft for 1930';
+  $('complaint-note').textContent = example ? 'This is what Kavach writes for you in a real call. This one is only an example, because the caller is an AI.' : 'Kavach wrote this from the call and has not sent it. Check every detail first.';
+  $('complaint').showModal();
+};
+$('download').onclick = () => {
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([$('complaint-text').textContent], { type: 'text/plain' })); a.download = 'complaint-draft.txt'; a.click(); URL.revokeObjectURL(a.href);
 };
 
 // Live listening starts only after the person agrees, each time.
@@ -534,9 +560,52 @@ $('family').href = '/family/' + family;
 if (!['localhost', '127.0.0.1'].includes(location.hostname)) { $('qr').src = `/api/family/${family}/qr.svg`; $('qr').hidden = false; $('scan').hidden = false; }
 const checkLinked = () => { if (!document.hidden) api('/api/family/' + family, undefined, 'GET').then(showLinked, () => {}); };
 checkLinked(); setInterval(checkLinked, 5000);
-// Moss's median time to the first token since the server started.
-const showMoss = () => api('/api/latency', undefined, 'GET').then(({ p50_ms }) => { $('moss-ms').textContent = p50_ms ? p50_ms + ' ms' : ''; }, () => {});
+
+// How fast Moss is: what the server has measured since it started, and a test that anybody can run
+
+function showNumbers(id, numbers) {
+  $(id).replaceChildren(...Object.entries(numbers).map(([name, value]) => { const box = el('div'); box.append(el('dt', '', name), el('dd', '', value)); return box; }));
+}
+function showProof(id, value, what) { $(id).hidden = !value; $(id).replaceChildren(el('b', '', value), ' ' + what); }
+async function showMoss() {
+  let now; try { now = await api('/api/latency', undefined, 'GET'); } catch { return; }
+  const { requests, p50_ms, p95_ms, under_100ms, under_200ms } = now, ms = value => value ? value + ' ms' : '';
+  $('moss-ms').textContent = ms(p50_ms); showProof('proof-median', ms(p50_ms), 'median first token'); showProof('proof-p95', ms(p95_ms), 'for 95% of lines');
+  $('server-title').hidden = $('server-numbers').hidden = !requests; $('server-title').textContent = `Since this server started: ${requests} lines`;
+  showNumbers('server-numbers', { Median: ms(p50_ms), '95% are within': ms(p95_ms), 'Under 100 ms': `${under_100ms} of ${requests}`, 'Under 200 ms': `${under_200ms} of ${requests}` });
+}
+async function speedTest() {
+  const mine = ++testing, took = [], run = $('speed-run'), going = () => mine === testing;
+  run.disabled = true; $('speed-strip').replaceChildren(); $('test-numbers').replaceChildren();
+  try {
+    const lines = id => samples.then(all => all.find(sample => sample.id === id).lines);
+    for (const part of [(await lines('real-bank')).slice(0, 6), (await lines('digital-arrest')).slice(0, 4)]) {
+      const { id } = await api('/api/calls', {}); // no family, so nobody is alerted
+      await pause(PICK_UP); if (!going()) return;
+      for (const [speaker, text] of part) {
+        run.textContent = `Line ${took.length + 1} of 10…`;
+        const { ttft_ms } = await api(`/api/calls/${id}/lines`, { speaker, text });
+        if (!going()) return;
+        if (ttft_ms == null) throw new Error('Moss did not answer, so there is nothing to measure.');
+        took.push(ttft_ms); addBar($('speed-strip'), took.length - 1, took);
+        const under = limit => `${took.filter(ms => ms < limit).length} of ${took.length}`;
+        showNumbers('test-numbers', { Median: middle(took) + ' ms', Slowest: Math.max(...took) + ' ms', 'Under 100 ms': under(100), 'Under 200 ms': under(200) });
+        await pause(REST); if (!going()) return;
+      }
+    }
+    showMoss();
+  } catch (e) { if (going()) $('speed-note').textContent = e.message; }
+  if (going()) { run.disabled = false; run.textContent = 'Run it again'; }
+}
+$('speed-open').onclick = $('speed-side').onclick = () => {
+  const busy = Boolean(practice || ear); showMoss();
+  $('speed-run').disabled = busy; $('speed-run').textContent = busy ? 'Finish the call first' : 'Run the speed test';
+  $('speed').showModal();
+};
+$('speed-run').onclick = speedTest;
+$('speed').onclose = () => { testing++; };
 showMoss();
+api('/api/knowledge', undefined, 'GET').then(known => { books = known; showProof('proof-books', known.in_index && String(known.playbooks), 'playbooks in a Moss index'); }, () => {});
 setLevel('READY');
 window.speechSynthesis?.getVoices(); // some browsers load voices only after the first request
 
@@ -545,4 +614,4 @@ function sampleItem(sample) {
   title.append(el('small', '', sample.note)); item.append(icon('play'), title); item.onclick = () => playSample(sample, item);
   return item;
 }
-fetch('/api/scenarios').then(r => r.json()).then(samples => $('pick').replaceChildren(...samples.map(sampleItem)));
+samples.then(all => $('pick').replaceChildren(...all.map(sampleItem)));

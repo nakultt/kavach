@@ -26,7 +26,7 @@
   <div class="foot">
     <button class="item" id="link-phone" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#smartphone"/></svg>Family phone<small id="linked-short">Not linked</small></button>
     <label class="item"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#volume"/></svg>Sound<input class="switch" type="checkbox" role="switch" id="sound" checked></label>
-    <p class="moss"><i></i>Moss Inference<span class="mono" id="moss-ms"></span></p>
+    <button class="item moss" id="speed-side" type="button"><i></i>Speed<small class="mono" id="moss-ms"></small></button>
   </div>
 </aside>
 
@@ -58,6 +58,7 @@
       <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#volume"/></svg><b>Warns out loud</b>and says what to do</li>
       <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#smartphone"/></svg><b>Alerts family</b>on their own phone</li>
     </ol>
+    <button class="proof" id="speed-open" type="button"><span id="proof-median" hidden></span><span id="proof-p95" hidden></span><span id="proof-books" hidden></span><strong>Run the speed test</strong></button>
   </section>
 
   <section class="call" aria-label="The phone call">
@@ -108,14 +109,28 @@
 
     <section class="card"><h3>What Kavach has done</h3>
       <ol class="steps" id="steps">
-        <li id="step-listen">Listening to the call<time class="mono"></time></li>
-        <li id="step-spot">Scam spotted<time class="mono"></time></li>
-        <li id="step-warn">Warned out loud<time class="mono"></time></li>
-        <li id="step-family">Family alerted<time class="mono"></time></li>
+        <li id="step-listen"><span>Listening to the call</span><time class="mono"></time></li>
+        <li id="step-ask"><span>Question suggested</span><code>ask_caller</code><time class="mono"></time></li>
+        <li id="step-evidence"><span>Evidence saved</span><code>save_evidence</code><time class="mono"></time></li>
+        <li id="step-spot"><span>Scam spotted</span><time class="mono"></time></li>
+        <li id="step-warn"><span>Warned out loud</span><time class="mono"></time></li>
+        <li id="step-pause"><span>Payment pause</span><code>pause_payment</code><time class="mono"></time></li>
+        <li id="step-family"><span id="alerted">Family alerted</span><code>notify_guardian</code><time class="mono"></time></li>
       </ol>
+      <p class="quiet">The grey names are tools. Moss picks them from what is said. Once it is a scam, the pause and the alert always happen.</p>
     </section>
 
-    <section class="card" id="family-card" hidden><h3>Family contact's phone</h3><div class="guardian" id="guardian"></div></section>
+    <section class="card" id="family-card" hidden><h3>Family contact's phone</h3>
+      <div class="phone" id="phone" hidden><b id="phone-time"></b><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg><p><strong>Possible scam call. Call them now.</strong><span id="phone-text"></span></p></div></div>
+      <div class="guardian" id="guardian"></div>
+    </section>
+
+    <section class="card" id="evidence-card" hidden><h3>Evidence saved</h3>
+      <dl id="evidence"></dl>
+      <button id="draft" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#file"/></svg><span id="draft-label"></span></button>
+    </section>
+
+    <section class="card" id="playbook-card" hidden><h3>Matched playbook<code id="playbook-id"></code></h3><p id="playbook-text"></p><p class="quiet" id="playbook-from"></p></section>
 
     <section class="card"><h3>Time to first token</h3>
       <p class="figure"><b id="median">–</b>median on this call</p>
@@ -125,10 +140,6 @@
       <p class="quiet" id="replied" hidden><b id="replied-s"></b> from your last word until the AI caller answers (median).</p>
     </section>
 
-    <section class="card" id="evidence-card" hidden><h3>Evidence saved</h3>
-      <dl id="evidence"></dl>
-      <button id="draft" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>Complaint draft for 1930</button>
-    </section>
   </aside>
 </main>
 
@@ -155,6 +166,29 @@
       <div><p id="linked"></p><p id="scan" hidden>Scan this code with their phone, then turn on alerts there.</p><a id="family" target="_blank" rel="noopener">Open the family page</a></div>
     </div>
     <footer><button value="no">Close</button></footer>
+  </form>
+</dialog>
+
+<dialog class="wide" id="complaint" aria-labelledby="complaint-title">
+  <form method="dialog">
+    <h2 id="complaint-title"></h2>
+    <p id="complaint-note"></p>
+    <pre id="complaint-text" tabindex="0"></pre>
+    <footer><button value="no">Close</button><button class="main" id="download" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>Download</button></footer>
+  </form>
+</dialog>
+
+<dialog class="wide" id="speed" aria-labelledby="speed-title">
+  <form method="dialog">
+    <h2 id="speed-title">How fast does Moss answer?</h2>
+    <p>This is the time to the first token: from sending a line of the call until the first word of the verdict comes back. The internet is included, and Moss's reply cache is off.</p>
+    <h3 id="server-title">Since this server started</h3>
+    <dl class="numbers" id="server-numbers"></dl>
+    <h3>Your own test</h3>
+    <div class="strip" id="speed-strip" role="img" aria-label="First token time for each line of the test"></div>
+    <dl class="numbers" id="test-numbers"></dl>
+    <p class="quiet" id="speed-note">Ten lines from two sample calls, one at a time, with a pause after each as in speech. Nobody is alerted.</p>
+    <footer><button value="no">Close</button><button class="main" id="speed-run" type="button">Run the speed test</button></footer>
   </form>
 </dialog>
 <script type="module" src="/static/app.js"></script>

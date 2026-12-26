@@ -34,11 +34,16 @@ const on = {
   released: () => { $('release').hidden = true; $('title').textContent = 'Marked as safe to continue'; },
 };
 // The browser retries a dropped connection by itself, but gives up when the server answers with an error.
-(function connect() {
-  const source = new EventSource(`/api/family/${family}/events`);
+let source;
+function connect() {
+  source = new EventSource(`/api/family/${family}/events`);
   source.onmessage = e => { $('lost').hidden = true; const m = JSON.parse(e.data); on[m.type]?.(m); };
   source.onerror = () => { $('lost').hidden = false; if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000); };
-})();
+}
+connect();
+// A page that was left may stay in the browser's memory. It must not keep its connection, and connects again when it comes back.
+addEventListener('pagehide', () => source.close());
+addEventListener('pageshow', e => { if (e.persisted) connect(); });
 $('release').onclick = () => fetch(`/api/calls/${callId}/release?by=guardian`, { method: 'POST' });
 
 // Alerts with the page closed.

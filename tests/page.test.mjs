@@ -81,11 +81,11 @@ after(async () => {
   if (browser?.exitCode === null) { const gone = new Promise(resolve => browser.once('exit', resolve)); browser.kill(); await gone; await sleep(200); }
   if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
-beforeEach(async () => {
-  if (!BROWSER) return;
+async function open() {
   await tell('Page.navigate', { url: 'about:blank' }); await tell('Page.navigate', { url: address });
   await until("window.engines && document.querySelector('.pick button') && document.readyState === 'complete'");
-});
+}
+beforeEach(async () => { if (BROWSER) await open(); });
 
 test('live listening that is started from a practice call still hears after a warning', options, async () => {
   await practise('bank'); await myTurn(); await sleep(200); // the caller is waiting for the person's answer
@@ -193,7 +193,7 @@ test('playing the scammer starts with an empty call', options, async () => {
 
 test('every line shows how fast Moss began to answer', options, async () => {
   await practise('bank'); await myTurn();
-  await until("/^\\d+ ms$/.test(document.querySelector('#lines li .ms')?.textContent)");
+  await until("/^checked in \\d+ ms$/.test(document.querySelector('#lines li .ms')?.textContent)");
 });
 
 test('listening to a real call is stopped from the top of the call', options, async () => {
@@ -222,4 +222,53 @@ test('a sentence in two parts is one line, and both parts are played', options, 
   assert.equal(await js('return played') - before, 2);
   assert.deepEqual(await js('return asked.slice(-2)'), ['1?part=0', '1?part=1']);
   assert.equal(await js("return document.querySelector('#lines li:last-child p').textContent"), 'Listen, your account is blocked.');
+});
+
+test('a live call shows every action, and marks the alert and the complaint as practice', options, async () => {
+  const did = step => js(`return document.getElementById('step-${step}').classList.contains('done')`);
+  await practise('bank'); await myTurn();
+  assert.deepEqual([await did('listen'), await did('pause'), await did('family'), await hidden('phone')], [true, false, false, true]);
+  await type('SAY Read me the OTP now.'); await until("!document.getElementById('choice').hidden");
+  assert.deepEqual([await did('spot'), await did('pause'), await did('family'), await hidden('phone')], [true, true, true, false]);
+  assert.match(await says('phone-text'), /scam/i); assert.match(await says('step-family'), /practice/i);
+  await js("document.getElementById('hang-up-now').click()"); await until("!document.getElementById('again').hidden");
+  await js("document.getElementById('draft').click()"); await until("document.getElementById('complaint').open");
+  assert.match(await says('complaint-text'), /^EXAMPLE/); assert.equal(await hidden('download'), true);
+});
+
+test('a call without the AI caller has a real complaint draft and no drawn phone', options, async () => {
+  await js("document.getElementById('play').click()"); await type('Read me the OTP now.'); await until("document.body.dataset.level === 'STOP'");
+  await until("document.getElementById('step-family').querySelector('time').textContent === '' && !document.getElementById('family-card').hidden"); // nobody is linked here
+  assert.equal(await hidden('phone'), true);
+  await js("document.getElementById('draft').click()"); await until("document.getElementById('complaint').open");
+  assert.match(await says('complaint-text'), /^DRAFT COMPLAINT/); assert.equal(await hidden('download'), false);
+});
+
+test('the playbook that matched is shown, and where it comes from', options, async () => {
+  await practise('bank'); await myTurn(); assert.equal(await hidden('playbook-card'), true);
+  await type('SAY Read me the OTP now.'); await until("!document.getElementById('playbook-card').hidden");
+  assert.equal(await says('playbook-id'), 'otp-request'); assert.match(await says('playbook-text'), /OTP/);
+  assert.match(await says('playbook-from'), /^One of 39 playbooks in our Moss index/);
+});
+
+test('the speed test measures ten lines and alerts nobody', options, async () => {
+  await js("document.getElementById('speed-open').click(); document.getElementById('speed-run').click()");
+  await until("document.querySelectorAll('#speed-strip i').length === 10 && !document.getElementById('speed-run').disabled", 12000);
+  assert.match(await says('test-numbers'), /\d+ ms.*10 of 10/s); assert.match(await says('server-numbers'), /\d+ ms/);
+  assert.deepEqual(await js('return started.map(call => [call.family ?? null, call.practice ?? null])'), [[null, null], [null, null]]);
+  assert.equal(await js('return document.body.dataset.view'), 'start');
+});
+
+test('the speed test stops when its window is closed', options, async () => {
+  await js("document.getElementById('speed-open').click(); document.getElementById('speed-run').click()");
+  await until("document.querySelectorAll('#speed-strip i').length === 2"); await js("document.getElementById('speed').close()");
+  await sleep(1200); assert.ok(await js("return document.querySelectorAll('#speed-strip i').length") <= 3);
+});
+
+// A browser keeps pages that were left in memory, and has only six connections for each site.
+test('pages that were left do not keep their live connection', options, async () => {
+  for (let page = 0; page < 8; page++) {
+    await js("document.getElementById('play').click()"); await type('Good morning to you.'); await until("document.querySelector('#lines li .ms')");
+    await open();
+  }
 });

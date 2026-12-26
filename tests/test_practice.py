@@ -9,7 +9,7 @@ from moss.inference import InferenceError, Response, ResponseStreamEvent, Respon
 from app import agent as agent_module
 from app import main
 from app.agent import Agent
-from app.calls import Call
+from app.calls import EXAMPLE, Call
 from app.practice import OPENERS, ROLES, STAGE, Practice, pick_role, pieces, to_messages
 from standin import FAMILY, PushService, ScriptedMoss
 
@@ -445,10 +445,12 @@ def test_the_judge_is_not_told_that_it_is_a_practice(web):
     assert "digital arrest" in asked and "practice" not in asked and "fake" not in asked
 
 
-def test_a_practice_call_never_becomes_a_complaint(web):
+def test_a_practice_call_gives_only_an_example_of_a_complaint(web):
     call = PracticeCall(web, [], ["STOP|Hang up."])
     call.say("caller", "Read me the OTP.")
-    assert web.get(f"{call.path}/complaint").status_code == 409
+    draft = web.get(f"{call.path}/complaint").text.splitlines()
+    assert draft[0] == draft[-1] == EXAMPLE and "DO NOT SEND" in EXAMPLE
+    assert any("Read me the OTP." in line for line in draft)
 
 
 def test_every_sentence_is_spoken_in_the_callers_voice(web):

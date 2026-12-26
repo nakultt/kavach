@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from .agent import MODEL, Agent, is_hindi_in_english
 from .calls import Call, complaint
 from .family import ID, Family, Phones, is_push_address
-from .knowledge import stay_current
+from .knowledge import INDEX, stay_current
 from .practice import READY_MADE, ROLES, Practice, pieces
 from .voice import CALLER, Voice
 
@@ -280,10 +280,7 @@ async def say_advice(call_id: str, n: int):
 
 @app.get("/api/calls/{call_id}/complaint", response_class=PlainTextResponse)
 async def read_complaint(call_id: str):
-    call = find(call_id)
-    if call.practice:
-        raise HTTPException(409, "This was a practice call, so there is nothing to report.")
-    return complaint(call)
+    return complaint(find(call_id))
 
 
 def find_practice(call_id: str) -> Call:
@@ -418,6 +415,13 @@ async def latency():
     pick = lambda p: values[max(0, -(-len(values) * p // 100) - 1)] if values else None
     return {"model": MODEL, "requests": len(values), "p50_ms": pick(50), "p95_ms": pick(95),
             "under_100ms": sum(v < 100 for v in values), "under_200ms": sum(v < 200 for v in values)}
+
+
+@app.get("/api/knowledge")
+async def knowledge():
+    """How many playbooks Kavach uses, and how many of them it has read from its Moss index."""
+    playbooks = app.state.agent.playbooks if app.state.agent else None
+    return {"playbooks": len(playbooks.by_id) if playbooks else 0, "index": INDEX, "in_index": playbooks.in_index if playbooks else None}
 
 
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

@@ -8,6 +8,7 @@ from moss.inference import InferenceError
 from app import main, tripwire
 from app.agent import FALLBACK, KEEP_TALKING, Agent, _as_input, check_advice, parse_verdict
 from app.calls import Call, complaint, run_tool, words
+from app.knowledge import INDEX, Playbooks
 
 
 def call_with(*texts, level="STOP"):
@@ -213,3 +214,13 @@ def test_a_new_version_of_the_page_shows_at_once(web):
     for path in ("/", "/static/style.css", "/static/app.js", "/static/icons.svg"):
         assert web.get(path).headers["cache-control"] == "no-cache", path
     assert "cache-control" not in web.get("/static/voice/stop.mp3").headers  # a clip never changes, and has to start at once
+
+
+def test_the_page_can_say_how_many_playbooks_there_are_and_whether_the_index_was_read(web):
+    assert web.get("/api/knowledge").json() == {"playbooks": 0, "index": INDEX, "in_index": None}  # no key, no agent
+    main.app.state.agent = Agent(client=DeadMoss(), playbooks=Playbooks())
+    known = web.get("/api/knowledge").json()
+    assert known["playbooks"] == len(Playbooks().by_id) and known["in_index"] is None
+    main.app.state.agent.playbooks.add_from_index([{"id": "new-scam", "text": "A new trick.", "name": "new scam"}])
+    assert web.get("/api/knowledge").json() == {"playbooks": known["playbooks"] + 1, "index": INDEX, "in_index": 1}
+    main.app.state.agent = None  # this stand-in cannot be closed

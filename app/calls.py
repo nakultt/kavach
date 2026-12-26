@@ -127,8 +127,12 @@ def run_tool(call: Call, name: str, args: dict) -> str:
     return f"Unknown tool: {name}"
 
 
+EXAMPLE = "EXAMPLE FROM A PRACTICE CALL WITH AN AI. THIS IS NOT A REAL COMPLAINT. DO NOT SEND IT."
+
+
 def complaint(call: Call) -> str:
-    """A draft for the 1930 helpline or cybercrime.gov.in. Built from the record, not written by a model."""
+    """A draft for the 1930 helpline or cybercrime.gov.in. Built from the record, not written by a model.
+    One from a practice call shows what a real one looks like, and says at both ends that it is only an example."""
     clock = lambda t: datetime.fromtimestamp(t, IST).strftime("%H:%M:%S")
     out = [
         "DRAFT COMPLAINT: SUSPECTED FRAUD CALL",
@@ -147,4 +151,4 @@ def complaint(call: Call) -> str:
         "  2. File this at https://cybercrime.gov.in and attach screenshots.",
         "  Kavach has not filed anything for you. Check every detail first.",
     ]
-    return "\n".join(out)
+    return "\n".join([EXAMPLE, "", *out, "", EXAMPLE] if call.practice else out)

@@ -49,6 +49,7 @@ async def serve():
     while not server.started:
         await asyncio.sleep(0.02)
     main.app.state.agent = Agent(client=Moss())
+    main.app.state.agent.playbooks.in_index = 39
     print(server.servers[0].sockets[0].getsockname()[1], flush=True)  # the test reads the port
     await serving
 

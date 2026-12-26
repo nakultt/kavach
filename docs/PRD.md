@@ -34,7 +34,9 @@ After every line of the call, Kavach decides SAFE, WATCH or STOP, and then acts.
 
 **Live listening.** After the person agrees on a consent screen, the browser turns the call into text. Kavach keeps listening through silences and stops hearing while it speaks. One microphone hears both people, so the model works out who is talking. The page and live listening are in English.
 
-**Live call.** Anyone can try Kavach without a real scammer: an AI caller talks with them on the page, by voice, as fake police, a fake bank or a real bank. A surprise caller is genuine half of the time. Kavach watches as on any other call and cuts in when it turns into a scam. At the end the page says who the caller was, and whether Kavach was right. Nobody is alerted from a practice call.
+**Live call.** Anyone can try Kavach without a real scammer: an AI caller talks with them on the page, by voice, as fake police, a fake bank or a real bank. A surprise caller is genuine half of the time. Kavach watches as on any other call and cuts in when it turns into a scam. At the end the page says who the caller was, and whether Kavach was right. Nobody is alerted from a live call with the AI: the page draws what the family contact's phone would show, and the complaint draft says that it is only an example.
+
+**What the page shows about the work behind it.** Every tool that Moss used, with its name and the time in the call. The playbook that matched, and that it is one of 39 in our Moss index. The time to the first token beside every line, and a speed test of ten lines that anybody can run.
 
 **Kavach's voice.** Kokoro, a small open voice model, runs inside the server. The opening warning for each scam is a ready-made clip, so it starts at once while Kokoro prepares the advice for this call.
 

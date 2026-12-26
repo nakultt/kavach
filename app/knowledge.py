@@ -25,6 +25,7 @@ DETAILS = ("name", "source", "link")
 class Playbooks:
     def __init__(self, docs: list[dict] | None = None, limit: int = PROMPT_LIMIT):
         self.limit = limit
+        self.in_index: int | None = None  # playbooks in the Moss index, once it has been read
         self.reviewed = json.loads(FILE.read_text(encoding="utf-8")) if docs is None else docs
         self._use(self.reviewed)
 
@@ -34,6 +35,7 @@ class Playbooks:
 
     def add_from_index(self, docs: list[dict]) -> int:
         """Add playbooks that exist only in the index. For the others, the reviewed file wins."""
+        self.in_index = len(docs)
         known = {d["id"] for d in self.reviewed}
         extra = sorted((dict(d) for d in docs if d["id"] not in known), key=lambda d: d["id"])
         for playbook in extra:
@@ -52,9 +54,9 @@ class Playbooks:
         return {"instructions": VOICE, "indexes": [INDEX]}
 
     def describe(self, playbook_id: str) -> dict | None:
-        """Name and official source of a scam, or None if the model gave an id that is not a known scam."""
+        """What the page shows about a scam, or None if the model gave an id that is not a known scam."""
         found = self.by_id.get(playbook_id)
-        return {key: found[key] for key in ("id", *DETAILS) if key in found} if found and "name" in found else None
+        return {key: found[key] for key in ("id", "text", *DETAILS) if key in found} if found and "name" in found else None
 
 
 async def publish(client: MossClient | None = None) -> int:
