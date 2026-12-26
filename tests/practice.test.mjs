@@ -10,27 +10,27 @@ const later = ms => new Promise(resolve => setTimeout(resolve, ms));
 const HANGS_UP = { text: '', over: true };
 
 // A call with a scripted caller: each turn is a list of sentences. `log` is everything that happened, in order.
-// A sentence takes 100 ms to say. check(speaker, text) stands for Kavach, and can take its time.
+// A sentence takes 100 ms to say, and a number among them is a pause. check(speaker, text) stands for Kavach, and can take its time.
 function begin(turns, check = async () => {}) {
-  const log = [], left = [...turns]; let mic = false;
+  const log = [], left = [...turns]; let mic = false, switched = 0;
   const talk = converse({
     answerPause: 700, silence: 15000,
     async *turn({ answer, silent }) {
       log.push(silent ? 'turn, after a silence' : answer ? `turn, after "${answer}"` : 'turn');
       const sentences = left.shift(); let n = 0;
       if (sentences instanceof Error) throw sentences;
-      for (const s of sentences) yield typeof s === 'string' ? { n: n++, text: s, over: false } : s;
+      for (const s of sentences) if (typeof s === 'number') await later(s); else yield typeof s === 'string' ? { n: n++, text: s, over: false } : s;
     },
     think: answer => log.push(`thinks about "${answer}"`),
     async speak({ text }) {
       log.push(`says ${text}`); assert.equal(mic, false, 'the microphone would hear the caller');
       await later(100); assert.equal(mic, false, 'the microphone would hear the caller');
     },
-    hear(on) { mic = on; },
+    hear(on) { mic = on; switched++; },
     async sendLine(speaker, text) { log.push(`${speaker}: ${text}`); await check(speaker, text); },
     onEnd: reason => log.push(`end: ${reason}`),
   });
-  return { talk, log, mic: () => mic, only: word => log.filter(entry => entry.startsWith(word)) };
+  return { talk, log, mic: () => mic, switched: () => switched, only: word => log.filter(entry => entry.startsWith(word)) };
 }
 
 test('the caller and the person take turns', async () => {
@@ -151,8 +151,28 @@ test('hanging up while the caller waits for an answer stops everything', async (
   assert.deepEqual(log.slice(3), ['end: hangup']);
 });
 
+// By then the microphone may belong to live listening, which would go deaf.
+test('a call that is over does not touch the microphone again', async () => {
+  const { talk, switched } = begin([['Hello.'], ['Wait!']]);
+  await pass(200); talk.stop('replaced'); const before = switched(); await pass(20000);
+  assert.equal(switched(), before);
+});
+
+test('hanging up while the caller is still thinking does not turn the microphone on', async () => {
+  const { talk, mic, only } = begin([['Hello.', 300]]);
+  await pass(150); talk.stop('hangup'); await pass(1000);
+  assert.equal(mic(), false); assert.deepEqual(only('end'), ['end: hangup']);
+});
+
+test('the caller gets the end of a very long answer', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']]);
+  await pass(200); talk.answer('blah '.repeat(500) + 'the end.'); await pass(800);
+  const [, turn] = only('turn');
+  assert.ok(turn.length < 2050 && turn.endsWith('the end."')); // the server takes 2,000 characters
+});
+
 // Kavach's mistakes must be told as plainly as its successes.
-const scam = { title: 'Fake bank call', scam: true }, genuine = { title: 'Real bank call', scam: false };
+const scam = { title: 'Fake bank call', scam: true, lines: 3, unchecked: 0 }, genuine = { ...scam, title: 'Real bank call', scam: false };
 for (const [result, mark, text] of [
   [{ ...scam, level: 'STOP', stopped_by: 'Read me the OTP.' }, 'right', 'Kavach told you to hang up after: “Read me the OTP.”'],
   [{ ...scam, level: 'WATCH', stopped_by: null }, 'unsure', 'The call ended when Kavach had only asked you to be careful.'],
@@ -160,8 +180,12 @@ for (const [result, mark, text] of [
   [{ ...genuine, level: 'SAFE', stopped_by: null }, 'right', 'Kavach stayed quiet, as it should.'],
   [{ ...genuine, level: 'WATCH', stopped_by: null }, 'right', 'Kavach asked you to be careful, but did not stop the call.'],
   [{ ...genuine, level: 'STOP', stopped_by: 'I have blocked it.' }, 'wrong', 'Kavach was wrong to stop it after: “I have blocked it.”'],
+  [{ ...genuine, level: 'SAFE', stopped_by: null, lines: 0 }, 'unsure', 'The call ended before the caller had said anything.'],
+  [{ ...genuine, level: 'SAFE', stopped_by: null, unchecked: 1 }, 'unsure', 'Kavach could not check the whole call, because Moss was not available.'],
+  [{ ...scam, level: 'WATCH', stopped_by: null, unchecked: 3 }, 'unsure', 'Kavach could not check the whole call, because Moss was not available.'],
+  [{ ...scam, level: 'STOP', stopped_by: 'Read me the OTP.', unchecked: 1 }, 'right', 'Kavach told you to hang up after: “Read me the OTP.”'],
 ]) {
-  test(`the result of a ${result.scam ? 'scam' : 'genuine call'} that reached ${result.level}`, () => {
+  test(`the result of a ${result.scam ? 'scam' : 'genuine call'} of ${result.lines} lines, ${result.unchecked} of them unchecked, that reached ${result.level}`, () => {
     assert.deepEqual(resultOf(result), { mark, title: result.scam ? 'It was a fake bank call' : 'It was a real bank call', text });
   });
 }

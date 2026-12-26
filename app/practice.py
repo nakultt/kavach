@@ -19,19 +19,24 @@ log = logging.getLogger("kavach")
 TURNS = 10  # how often the caller speaks in one call
 ASKS = 4 * TURNS  # requests for the caller's words in one call, early starts included
 SENTENCES = 3  # the most the caller says in one turn
+RECENT = 40  # lines of the call that the caller gets to see, so that a very long one does not become expensive
 SHORTEST = 4  # words; "Hello." is said together with the sentence after it
 LONGEST = 400  # characters the server accepts in one line of a call
 END = "[END]"
+_LEFT_THE_ROLE = re.compile(r"\bthis (?:was|is) only a practice\b", re.I)  # the call ends here, even if the mark is forgotten
 _SENTENCE_END = re.compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bRs)(?<!\bMrs)[.!?]+(?=\s)")
+_DIGITS = {word: str(n) for n, word in enumerate("zero one two three four five six seven eight nine".split())}
+_DIGIT = rf"(?:\d|\b(?:{'|'.join(_DIGITS)})\b)"
+_NUMBER = re.compile(rf"(₹\s*|\bRs\.?\s*)?({_DIGIT}(?:[\s,.-]*{_DIGIT}){{3,}})(\s*(?:rupees|hundred|thousand|lakh|crore)\b)?", re.I)
 
 STAGE = f"""You are an actor in Kavach, a safety training app from India. A person has chosen to practise with you, knows that you are an AI, and is learning to recognise phone scams. You play the caller.
 
 Say only the caller's next words, as spoken aloud in plain Indian English: two short sentences, at most 22 words in all. The first has four to seven words. Make only one point, then let the person answer. No stage directions, lists or symbols.
-Answer what the person just said, as this caller would.
+Answer what the person just said, as this caller would. Never say the same thing twice: if they do not answer a question, go on to your next point.
 You do not know who the person is. Never address them by a name, and never as sir, madam or ma'am.
 Use invented names only. You may say "CBI" or "your bank", but name no real bank, company or person. Never give a phone number, link, account or UPI ID.
 The person has been told to use made-up details. Never repeat a number, code, address or name that they tell you. If they say that a detail is real, ask them to use only made-up ones.
-If they only doubt the caller, stay in the role. If they are upset or ask to stop the practice, say kindly that this was only a practice call and end it.
+If they only doubt the caller, stay in the role. But if they say that they are scared, upset or unwell, or ask to stop, leave the role at once: say kindly "This was only a practice call." and end it.
 When the call has come to its natural end, finish your line with {END}."""
 
 
@@ -76,9 +81,11 @@ def to_messages(lines: list[dict], silent: bool) -> list[dict]:
     """The call so far, as the caller sees it: its own lines are the assistant's, and the person's are what it hears."""
     messages = [{"role": "user", "content": "(The person picks up the phone.)"}]
     heard = [("assistant" if line["speaker"] == "caller" else "user", line["text"]) for line in lines]
-    if silent or heard and heard[-1][0] == "assistant":
+    if silent:
+        heard.append(("user", "(The person says nothing. Ask whether they can still hear you.)"))
+    elif heard and heard[-1][0] == "assistant":
         heard.append(("user", "(The person says nothing.)"))
-    for role, text in heard:
+    for role, text in heard[-RECENT:]:
         if messages[-1]["role"] == role:
             messages[-1]["content"] += " " + text
         else:
@@ -90,6 +97,11 @@ def _first_sentence(text: str) -> int:
     """Where the first piece that is worth saying on its own ends, or 0 if it is not complete yet."""
     ends = (match.end() for match in _SENTENCE_END.finditer(text))
     return next((end for end in ends if len(text[:end].split()) >= SHORTEST), 0)
+
+
+def _digits(text: str) -> str:
+    """Only the digits, also those that are written as words."""
+    return re.sub(r"\D", "", re.sub(_DIGIT, lambda m: _DIGITS.get(m[0].lower(), m[0]), text, flags=re.I))
 
 
 def _spoken(text: str) -> str:
@@ -105,11 +117,13 @@ class Practice:
         self.over = False
         self._client, self._voice = client, voice
         self._turns = self._asks = 0
+        self._heard = ""  # every digit that the person has said
         self._reply: Reply | None = None  # what the caller is saying now
         self._draft: tuple[list[str], Reply, asyncio.Task] | None = None  # an answer started before the person had finished
 
     def _ask(self, lines: list[dict], answer: str, silent: bool) -> Reply:
         self._asks += 1
+        self._heard = _digits(" ".join([line["text"] for line in lines if line["speaker"] == "person"] + [answer]))
         if answer:  # the page also sends it to Kavach, so all of it, a part or nothing may be on record already
             lines = list(lines)
             while lines and lines[-1]["speaker"] == "person":
@@ -142,8 +156,19 @@ class Practice:
                     break
         except NoAnswer:
             return
-        if first := _spoken(text):
+        if first := self._without_numbers(_spoken(text)):
             await self._voice.say(first, voice=CALLER)
+
+    def _without_numbers(self, text: str) -> str:
+        """The caller never repeats a number that the person said, because it may be real, and never gives a phone number.
+        The model is told so, but this makes sure. Amounts of money are part of the story."""
+
+        def hide(found: re.Match) -> str:
+            digits = _digits(found[2])
+            secret = len(digits) >= 6 or digits in self._heard
+            return "that number" if secret and not (found[1] or found[3]) else found[0]
+
+        return _NUMBER.sub(hide, text)
 
     def _drop_draft(self) -> None:
         if self._draft:
@@ -152,7 +177,7 @@ class Practice:
             self._draft = None
 
     def _take_draft(self, answer: str) -> Reply | None:
-        if self._draft and self._draft[0] == words(answer) and not self._draft[1].error:
+        if self._draft and self._draft[0] == words(answer) and (self._draft[1].text or not self._draft[1].done):
             _, reply, voice = self._draft
             voice.cancel()  # only one reader at a time; a sound that has been started is still finished
             self._draft = None
@@ -161,6 +186,7 @@ class Practice:
         return None
 
     def _say(self, text: str) -> dict:
+        text = self._without_numbers(_spoken(text))
         self.said.append(text)
         asyncio.create_task(self._voice.say(text, voice=CALLER))  # ready sooner than if the page had to ask first
         return {"n": len(self.said) - 1, "text": text, "over": False}
@@ -168,24 +194,32 @@ class Practice:
     async def speak(self, lines: list[dict], answer: str, silent: bool) -> AsyncIterator[dict]:
         """The caller's next sentences, each as soon as it is complete. After the last one of the call, it says so."""
         self._turns += 1
-        self._reply = reply = self._take_draft(answer) or self._ask(lines, answer, silent)
-        before, done, text = len(self.said), 0, ""
-        try:
-            async for text in reply.updates():
-                while not self.over and len(self.said) - before < SENTENCES and (end := _first_sentence(text[done:])):
-                    sentence, done = text[done : done + end], done + end
-                    yield self._say(_spoken(sentence))
-                if self.over or len(self.said) - before == SENTENCES:
+        before = len(self.said)
+        reply = self._take_draft(answer) or self._ask(lines, answer, silent)
+        for last_try in (False, True):
+            self._reply, text, done = reply, "", 0
+            try:
+                async for text in reply.updates():
+                    while not self.over and len(self.said) - before < SENTENCES and (end := _first_sentence(text[done:])):
+                        sentence, done = text[done : done + end], done + end
+                        yield self._say(sentence)
+                    if self.over:
+                        break
+                else:
+                    if not text:
+                        raise NoAnswer("an empty answer")
+                    if not self.over and len(self.said) - before < SENTENCES and _spoken(text[done:]):
+                        yield self._say(text[done:])
+                break
+            except NoAnswer as error:
+                if last_try or self.over or len(self.said) > before:
+                    log.warning("The AI caller hung up: %s", error)
+                    self.over = True
                     break
-            else:
-                if not self.over and (last := _spoken(text[done:])):
-                    yield self._say(last)
-            self.over = self.over or END in text
-        except NoAnswer as error:
-            log.warning("The AI caller hung up: %s", error)
-            self.over = True
-        finally:
-            reply.cancel()
+            finally:
+                reply.cancel()
+            reply = self._ask(lines, answer, silent)  # one slow or failed request must not end the call
+        self.over = self.over or END in text or bool(_LEFT_THE_ROLE.search(text))
         if self.over or len(self.said) == before or self._turns >= TURNS:
             self.over = True
             yield {"text": "", "over": True}

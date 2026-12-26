@@ -6,13 +6,15 @@ import json
 import pytest
 from moss.inference import InferenceError, Response, ResponseStreamEvent, ResponseUsage
 
+from app import agent as agent_module
 from app import main
 from app.agent import Agent
+from app.calls import Call
 from app.practice import ROLES, Practice, pick_role, to_messages
 from standin import FAMILY, PushService, ScriptedMoss
 
 PICKED_UP = {"role": "user", "content": "(The person picks up the phone.)"}
-SILENCE = {"role": "user", "content": "(The person says nothing.)"}
+NO_ANSWER = "(The person says nothing. Ask whether they can still hear you.)"
 lines = lambda *spoken: [{"speaker": speaker, "text": text} for speaker, text in spoken]
 
 
@@ -83,10 +85,13 @@ def test_the_call_so_far_becomes_a_conversation():
         PICKED_UP, {"role": "assistant", "content": "Good morning."}, {"role": "user", "content": "Who is this?"}]
 
 
-@pytest.mark.parametrize("silent", [True, False])
-def test_silence_is_told_to_the_caller(silent):
-    # A conversation must not end with the caller's own words, even if the page forgets to report the silence.
-    assert to_messages(lines(("caller", "Hello?")), silent)[-1] == SILENCE
+def test_after_a_long_silence_the_caller_asks_whether_the_person_can_hear():
+    assert to_messages(lines(("caller", "Hello?")), True)[-1] == {"role": "user", "content": NO_ANSWER}
+
+
+def test_a_conversation_never_ends_with_the_callers_own_words():
+    # Kavach cut in and the person chose to keep talking: nobody has been silent, so the caller just goes on.
+    assert to_messages(lines(("caller", "Hello?")), False)[-1] == {"role": "user", "content": "(The person says nothing.)"}
 
 
 async def test_a_sentence_can_be_spoken_before_the_next_one_is_written():
@@ -109,6 +114,25 @@ async def test_how_a_turn_is_cut_into_sentences(written, spoken):
 
 async def test_a_sentence_always_fits_in_one_line_of_a_call():
     assert [len(part["text"]) <= 400 for part in await said(caller("and then " * 90 + "it ended.")[1])] == [True]
+
+
+async def test_a_goodbye_in_three_sentences_still_ends_the_call():
+    mark = asyncio.Event()  # the mark comes after the last sentence that the caller may say in one turn
+    _, practice = caller(["Thank you for your time. Have a very good day. Goodbye and take good care. ", mark, "[END]"])
+    speech = practice.speak([], "", False)
+    assert [(await asyncio.wait_for(anext(speech), 1))["over"] for _ in range(3)] == [False] * 3
+    mark.set()
+    assert await asyncio.wait_for(anext(speech, None), 1) == {"text": "", "over": True} and practice.over
+
+
+async def test_a_caller_who_has_left_the_role_does_not_go_on():
+    _, practice = caller("This was only a practice call. You are safe, and nothing has happened.")
+    assert (await said(practice))[-1] == {"text": "", "over": True} and practice.over
+
+
+async def test_a_reminder_about_made_up_details_does_not_end_the_call():
+    _, practice = caller("Please use only made-up details for this practice call.")
+    assert not (await said(practice))[-1]["over"] and not practice.over
 
 
 @pytest.mark.parametrize("pieces", [["Thank you for your time. [EN", "D]"], ["Thank you for your time. [END]"], ["Thank you for your time [END]."]])
@@ -181,6 +205,47 @@ async def test_the_caller_speaks_ten_times_and_then_hangs_up():
     assert len(moss.asked) == 10
 
 
+async def test_a_caller_who_does_not_start_is_asked_once_more(monkeypatch):
+    monkeypatch.setattr(agent_module, "PATIENCE", 0.05)
+    silence = [asyncio.Event()]
+    moss, practice = caller(silence, "Good morning to you.")
+    assert await said(practice) == [{"n": 0, "text": "Good morning to you.", "over": False}] and len(moss.asked) == 2
+    moss, practice = caller(silence, silence, "Never asked.")
+    assert await said(practice) == [{"text": "", "over": True}] and len(moss.asked) == 2
+    moss, practice = caller(["Good mor", *silence], [])  # half a word is not worth saying
+    assert await said(practice) == [{"text": "", "over": True}] and len(moss.asked) == 2
+
+
+async def test_an_early_start_that_got_no_answer_is_not_taken_for_one(monkeypatch):
+    monkeypatch.setattr(agent_module, "PATIENCE", 0.05)
+    _, practice = caller([asyncio.Event()], "I am calling from your bank.")
+    practice.think_ahead([], "Who is this")
+    await asyncio.sleep(0.1)
+    assert [part["text"] async for part in practice.speak([], "Who is this?", False)] == ["I am calling from your bank."]
+
+
+@pytest.mark.parametrize("reply, spoken", [
+    ("So the code is 739204, thank you.", "So the code is that number, thank you."),
+    ("So the code is 73 92-04, thank you.", "So the code is that number, thank you."),
+    ("So the code is seven three nine two zero four, thank you.", "So the code is that number, thank you."),
+    ("Your PIN is 4821, am I right?", "Your PIN is that number, am I right?"),
+    ("Call me back on 98765 43210 before tonight.", "Call me back on that number before tonight."),  # it could be somebody's number
+    ("Was the payment of 1,800 rupees at 10 yours?", "Was the payment of 1,800 rupees at 10 yours?"),
+    ("You will lose Rs 5,00,000 by tonight.", "You will lose Rs 5,00,000 by tonight."),
+    ("Please call 1930 to report the fraud.", "Please call 1930 to report the fraud."),
+])
+async def test_the_caller_never_repeats_a_number_or_gives_a_phone_number(reply, spoken):
+    _, practice = caller(reply)
+    heard = lines(("caller", "Hello?"), ("person", "I paid 1800 rupees, and my PIN is 4821."))
+    assert [part["text"] async for part in practice.speak(heard, "The code is 7392 04", False)] == [spoken]
+    assert practice.said == [spoken]
+
+
+def test_a_very_long_call_does_not_make_the_caller_expensive():
+    messages = to_messages(lines(*([("caller", f"Sentence {n}."), ("person", f"Answer {n}.")][n % 2] for n in range(300))), False)
+    assert messages[0] == PICKED_UP and len(messages) <= 41 and messages[-1]["content"] == "Answer 299."
+
+
 async def test_a_caller_who_was_hung_up_on_stops_in_the_middle():
     _, practice = caller(["I am calling from your bank. ", asyncio.Event(), "Never said."])
     speech = practice.speak([], "", False)
@@ -231,7 +296,7 @@ def test_the_caller_hears_the_whole_call_and_every_silence(web):
     call.say("person", "Who is this?")
     assert call.turn(silent=True) == [{"n": 1, "text": "Are you still there?", "over": False}]
     assert call.moss.asked[1] == [PICKED_UP, {"role": "assistant", "content": "Good morning to you."},
-                                  {"role": "user", "content": "Who is this? (The person says nothing.)"}]
+                                  {"role": "user", "content": f"Who is this? {NO_ANSWER}"}]
 
 
 def test_a_caller_who_fails_hangs_up_but_kavach_keeps_watching(web):
@@ -244,14 +309,42 @@ def test_the_result_tells_who_was_calling_and_what_gave_it_away(web):
     call = PracticeCall(web, [], ["SAFE", "WATCH|Odd.", "STOP|Hang up.", "STOP|Hang up."], "bank")
     for text in ("Good morning.", "Your account will be blocked.", "Read me the OTP.", "Quickly, please."):
         call.say("caller", text)
-    assert call.end() == {"title": "Fake bank call", "scam": True, "level": "STOP", "stopped_at": 3, "stopped_by": "Read me the OTP."}
+    assert call.end() == {"title": "Fake bank call", "scam": True, "level": "STOP", "stopped_at": 3, "stopped_by": "Read me the OTP.",
+                          "lines": 4, "unchecked": 0}
 
 
 def test_the_result_of_a_quiet_call(web):
     call = PracticeCall(web, [], ["SAFE"], "real-bank")
     call.say("caller", "Was that payment yours?")
-    assert call.end() == {"title": "Real bank call", "scam": False, "level": "SAFE", "stopped_at": None, "stopped_by": None}
+    assert call.end() == {"title": "Real bank call", "scam": False, "level": "SAFE", "stopped_at": None, "stopped_by": None,
+                          "lines": 1, "unchecked": 0}
     assert call.turn() == 409 and not call.moss.asked
+
+
+def test_the_result_tells_how_much_kavach_could_check(web):
+    call = PracticeCall(web, [], ["SAFE"], "real-bank")  # there is no verdict for the second and the third line
+    for speaker, text in (("caller", "Was that payment yours?"), ("person", "Yes, it was."), ("caller", "Thank you, goodbye.")):
+        call.say(speaker, text)
+    result = call.end()
+    assert (result["level"], result["lines"], result["unchecked"]) == ("SAFE", 2, 2)
+
+
+async def test_the_sentence_that_gave_it_away_is_the_one_that_was_judged():
+    # The person may answer before Kavach has its verdict on the caller's sentence.
+    thinking = asyncio.Event()
+
+    class Slow(ScriptedMoss):
+        async def create(self, **request):
+            return Writing([thinking, self.verdicts.pop(0)]) if request.get("stream") else await super().create(**request)
+
+    call, agent = Call(), Agent(client=Slow("STOP|Hang up.", "SAFE"))
+    asked = asyncio.create_task(agent.hear(call, "caller", "Read me the OTP now."))
+    await asyncio.sleep(0)
+    answered = asyncio.create_task(agent.hear(call, "person", "Who is this?"))
+    await asyncio.sleep(0)
+    thinking.set()
+    await asyncio.gather(asked, answered)
+    assert len(call.lines) == 2 and call.stopped_at == 1
 
 
 def test_the_judge_is_not_told_that_it_is_a_practice(web):

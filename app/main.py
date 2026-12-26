@@ -332,7 +332,8 @@ async def end_practice(call_id: str):
     call.practice.hang_up()
     role = ROLES[call.practice.role]
     return {"title": role.title, "scam": role.scam, "level": call.level, "stopped_at": call.stopped_at,
-            "stopped_by": call.lines[call.stopped_at - 1]["text"] if call.stopped_at else None}
+            "stopped_by": call.lines[call.stopped_at - 1]["text"] if call.stopped_at else None,
+            "lines": sum(line["speaker"] == "caller" for line in call.lines), "unchecked": call.unchecked}
 
 
 @app.get("/api/calls/{call_id}/events")

@@ -31,6 +31,7 @@ class Call:
     named: list[str] = field(default_factory=list)  # the playbook chosen on each STOP line
     draft: tuple | None = None  # a verdict started before its line was finished
     offline: str | None = None  # why Moss cannot check this call at the moment
+    unchecked: int = 0  # lines that only the fixed rules have seen
     voice_items: list = field(default_factory=list)
     loaded: str = ""  # what the next line starts with, if it has been loaded into Moss's cache
     action_items: list = field(default_factory=list)
@@ -49,12 +50,13 @@ class Call:
         for queue in queues:
             queue.put_nowait({"type": event, **data})
 
-    def raise_level(self, level: str) -> None:
-        """The level only goes up. A caller cannot talk it back down."""
+    def raise_level(self, level: str, line: int | None = None) -> None:
+        """The level only goes up. A caller cannot talk it back down.
+        `line`, counted from 1, is the one that was judged. Others may have been spoken since."""
         if LEVELS.index(level) > LEVELS.index(self.level):
             self.level = level
             if level == "STOP":
-                self.stopped_at = len(self.lines)
+                self.stopped_at = line or len(self.lines)
             self.publish("level", level=level)
 
     def snapshot(self) -> dict:

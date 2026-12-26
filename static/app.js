@@ -20,7 +20,7 @@ const SIGNS = {
 const LAW = 'https://indiacode.gov.in/act/72592ac7-d084-4545-95d3-0c98dc49fac3/sections';
 const RIGHTS = {
   'arrest threat': ['A real arrest is made in person, by an officer with a name badge and a signed memo.', 'BNSS, sections 36 and 43'],
-  secrecy: ['When the police arrest somebody, they must tell the family.', 'BNSS, section 48'],
+  secrecy: ['When the police arrest somebody, they must tell a relative or friend.', 'BNSS, section 48'],
 };
 const RECONNECT = 3000; // ms before opening a refused connection again
 const TYPING = 200; // ms without a key press before Kavach starts checking a typed line
@@ -196,10 +196,14 @@ function draw(m) {
   if (missedStop && last) warnAloud({ ...last, scam: m.scam });
 }
 
+class Replaced extends Error {} // another call was started before this one had begun
+
 async function newCall(from = 'Unknown number', to = 'Kavach is listening', who = undefined) {
   practice?.talk.stop('replaced');
-  run++; source?.close(); hush(); tokens = []; waits = []; lastSpoke = -Infinity; opened = false; listening = true; lastWords.length = 0;
-  call = await api('/api/calls', { family, practice: who });
+  const mine = ++run; source?.close(); hush(); tokens = []; waits = []; lastSpoke = -Infinity; opened = false; listening = true; lastWords.length = 0;
+  const started = await api('/api/calls', { family, practice: who });
+  if (mine !== run) throw new Replaced();
+  call = started; typingBox(true);
   delete document.body.dataset.result; $('again').hidden = true;
   $('steps').scrollIntoView({ block: 'start', behavior: document.hidden ? 'instant' : 'smooth' });
   $('number').textContent = from; $('to').textContent = to; document.body.dataset.call = 'on';
@@ -230,7 +234,7 @@ function connect() {
         if (call?.id === mine) connect().catch(() => {});
       }, RECONNECT);
     };
-    setTimeout(() => fail(new Error('No live connection to the server. Reload the page.')), 8000);
+    setTimeout(() => fail(call?.id === mine ? new Error('No live connection to the server. Reload the page.') : new Replaced()), 8000);
   });
 }
 function callEnded() {
@@ -266,7 +270,7 @@ async function sendLive(text) {
 }
 const startEarly = (speaker, text) => call && api(`/api/calls/${call.id}/draft`, { speaker, text }).catch(() => {}); // only a head start
 const openCall = () => call ? Promise.resolve() : (opening ||= newCall().finally(() => { opening = null; }));
-const report = e => { $('status-text').textContent = e.message; };
+const report = e => { if (!(e instanceof Replaced)) $('status-text').textContent = e.message; };
 
 const pressed = button => [...$('pick').children].forEach(b => b.setAttribute('aria-pressed', b === button));
 
@@ -322,6 +326,8 @@ function answering(on) {
   $('say-label').textContent = on ? 'You can also type your answers.' : 'Or play the scammer yourself. Try to get past Kavach.';
   $('text').placeholder = on ? 'Answer the caller' : 'Say something as the caller';
 }
+// Off after a practice call: an answer that comes a moment too late would open a real call, with the family linked to it.
+function typingBox(on) { $('say').hidden = !on; $('play').hidden = on; if (!on) $('text').value = ''; }
 // The scam is clear: the caller is cut off, in the middle of a sentence if need be, and Kavach speaks.
 function cutIn() {
   if (!practice || practice.steppedIn) return;
@@ -330,13 +336,16 @@ function cutIn() {
 }
 // Kavach has said to hang up. In a practice, the person may also try what happens if they do not.
 function hangUpOrNot() {
-  $('choice').hidden = false; $('hang-up-now').focus({ preventScroll: true });
+  $('choice').hidden = false;
+  if (document.activeElement !== $('text')) $('hang-up-now').focus({ preventScroll: true }); // or the next space they type would hang up
   return new Promise(resolve => { $('keep-talking').onclick = () => { $('choice').hidden = true; practice.cut = false; resolve(); }; });
 }
 
 async function startPractice(who, byVoice) {
-  run++; hush(); ear?.stop(); await warning;
-  const withVoice = byVoice && await microphoneAllowed();
+  const start = ++run; hush(); ear?.stop(); await warning;
+  const asking = setTimeout(() => report(new Error('Allow the microphone in your browser, so that the caller can hear you.')), 400);
+  const withVoice = byVoice && await microphoneAllowed(); clearTimeout(asking);
+  if (start !== run) return; // they have chosen something else in the meantime
   try { await newCall('Unknown number', 'The phone is ringing…', who); } catch (e) { return report(e); }
   const { id } = call, path = `/api/calls/${id}/practice`, mine = run, replies = [];
   const going = () => mine === run && !practice.cut;
@@ -379,7 +388,7 @@ async function startPractice(who, byVoice) {
         let level;
         for (const piece of text.match(/\S[^]{0,399}(?!\S)/g)) ({ level } = await api(`/api/calls/${id}/lines`, { speaker, text: piece })); // the server takes 400 characters at a time
         if (mine === run) await warning;
-        if (mine === run && level === 'STOP' && !asked) { asked = true; await hangUpOrNot(); }
+        if (mine === run && (level === 'STOP' || practice.steppedIn) && !asked) { asked = true; await hangUpOrNot(); }
       } catch { if (mine === run) practice.talk.stop('failed'); }
     },
     onEnd: reason => practiceEnded(path, reason),
@@ -387,7 +396,7 @@ async function startPractice(who, byVoice) {
 }
 async function practiceEnded(path, reason) {
   practice = null; call = null; run++; hush(); ear?.stop(); source?.close();
-  answering(false); $('hang-up').hidden = $('choice').hidden = $('practice-note').hidden = true; $('hold-release').hidden = false;
+  answering(false); typingBox(false); $('hang-up').hidden = $('choice').hidden = $('practice-note').hidden = true; $('hold-release').hidden = false;
   $('lines').querySelector('.speaking-now')?.remove();
   const mine = run;
   try {
@@ -413,6 +422,7 @@ $('say').onsubmit = async e => {
   try { await openCall(); run++; hush(); $('lines').querySelector('.speaking-now')?.remove(); await send($('speaker').value, text); }
   catch (err) { $('text').value = text; report(err); }
 };
+$('play').onclick = () => { typingBox(true); $('text').focus(); };
 $('speaker').onchange = () => { $('text').placeholder = $('speaker').value === 'caller' ? 'Say something as the caller' : 'Answer the caller'; };
 $('sound').onchange = () => { if (!$('sound').checked) hush(); };
 $('hold-release').onclick = () => api(`/api/calls/${call.id}/release?by=person`).catch(report);

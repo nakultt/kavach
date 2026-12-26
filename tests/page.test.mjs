@@ -1,0 +1,159 @@
+// The real page in a hidden browser, with a scripted Moss, speech engine and voice (see page_server.py).
+// It needs Edge or Chrome, and is skipped without one. Run: node --test tests/page.test.mjs
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+
+const there = paths => paths.find(existsSync);
+const BROWSER = process.env.BROWSER_PATH || there([
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']);
+const PYTHON = process.env.PYTHON || there(['.venv/Scripts/python.exe', '.venv/bin/python']) || 'python';
+const options = { skip: !BROWSER && 'no Edge or Chrome here' };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// In the page: a speech engine that hears what the test says, a quick voice, and a note of every call that is started.
+const STAND_INS = `
+  window.engines = []; window.started = [];
+  window.SpeechRecognition = window.webkitSpeechRecognition = class {
+    constructor() { engines.push(this); }
+    start() { this.on = true; }
+    abort() { if (this.on) { this.on = false; setTimeout(() => this.onend?.(), 1); } }
+    hear(text) { this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] }); }
+  };
+  navigator.mediaDevices.getUserMedia = () => new Promise(yes => { (window.questions ??= []).push(() => yes(new MediaStream())); if (!window.slowToAllow) questions.at(-1)(); });
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  let speaking;
+  Object.defineProperty(window, 'speechSynthesis', { value: {
+    getVoices: () => [{ name: 'A Natural', lang: 'en-IN' }, { name: 'B Natural', lang: 'en-IN' }],
+    speak(said) { speaking = said; said.timer = setTimeout(() => said.onend?.({}), 30); },
+    cancel() { if (speaking) { clearTimeout(speaking.timer); setTimeout(() => speaking.onerror?.({}), 1); } } } });
+  HTMLMediaElement.prototype.play = function () { setTimeout(() => this.onended?.({}) ?? this.dispatchEvent(new Event('ended')), 30); return Promise.resolve(); };
+  const real = window.fetch;
+  window.fetch = (path, request) => { if (path === '/api/calls') started.push(JSON.parse(request.body)); return real(path, request); };
+`;
+
+let server, browser, profile, socket, address, count = 0;
+const answers = new Map();
+const tell = (method, params = {}) => new Promise(resolve => { answers.set(++count, resolve); socket.send(JSON.stringify({ id: count, method, params })); });
+async function js(code) {
+  const { result } = await tell('Runtime.evaluate', { expression: `(() => { ${code} })()`, awaitPromise: true, returnByValue: true, userGesture: true });
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description);
+  return result.result.value;
+}
+async function until(what, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await js(`return Boolean(${what})`)) return;
+  assert.fail(`Not in ${ms} ms: ${what}. The page says: ${await js("return document.querySelector('main').innerText")}`);
+}
+const press = async (key, code, text = key) => { for (const type of ['keyDown', 'keyUp']) await tell('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: code, ...(type === 'keyDown' && { text }) }); };
+const says = id => js(`return document.getElementById('${id}').textContent`);
+const hidden = id => js(`return document.getElementById('${id}').hidden`);
+const myTurn = () => until("document.getElementById('to').textContent.startsWith('Your turn')");
+const type = text => js(`document.getElementById('text').value = ${JSON.stringify(text)}; document.getElementById('say').requestSubmit()`);
+const practise = (who, voice = false) => js(`document.getElementById('practice').click(); document.querySelector('[name=caller][value="${who}"]').checked = true;
+  document.getElementById('by-voice').checked = ${voice}; document.querySelector('#practise [value=yes]').click()`);
+
+before(async () => {
+  if (!BROWSER) return;
+  server = spawn(PYTHON, ['tests/page_server.py'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  address = 'http://127.0.0.1:' + await new Promise((ready, fail) => {
+    server.stdout.once('data', port => ready(String(port).trim()));
+    server.once('exit', () => fail(new Error(`The test server did not start with ${PYTHON}. Set PYTHON to the Python that has Kavach's packages.`)));
+  });
+  profile = mkdtempSync(join(tmpdir(), 'kavach-page-'));
+  browser = spawn(BROWSER, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const port = await new Promise((ready, fail) => {
+    browser.stderr.on('data', text => { const found = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text); if (found) ready(found[1]); });
+    browser.once('exit', () => fail(new Error(`${BROWSER} did not start.`)));
+  });
+  let tab;
+  while (!tab) { await sleep(50); tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(({ type }) => type === 'page'); }
+  socket = new WebSocket(tab.webSocketDebuggerUrl);
+  socket.onmessage = ({ data }) => { const message = JSON.parse(data); answers.get(message.id)?.(message); answers.delete(message.id); };
+  await new Promise(resolve => { socket.onopen = resolve; });
+  await tell('Page.enable'); await tell('Page.addScriptToEvaluateOnNewDocument', { source: STAND_INS });
+});
+after(async () => {
+  socket?.close(); server?.kill();
+  if (browser?.exitCode === null) { const gone = new Promise(resolve => browser.once('exit', resolve)); browser.kill(); await gone; await sleep(200); }
+  if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+beforeEach(async () => {
+  if (!BROWSER) return;
+  await tell('Page.navigate', { url: 'about:blank' }); await tell('Page.navigate', { url: address });
+  await until("window.engines && document.querySelector('.pick button') && document.readyState === 'complete'");
+});
+
+test('live listening that is started from a practice call still hears after a warning', options, async () => {
+  await practise('bank'); await myTurn(); await sleep(200); // the caller is waiting for the person's answer
+  await js("document.getElementById('mic').click(); document.querySelector('#consent [value=yes]').click()");
+  await until('engines.at(-1)?.on');
+  await js("engines.at(-1).hear('Read me the OTP now')");
+  await until("document.body.dataset.level === 'STOP' && !document.getElementById('speaking').hidden");
+  await until("document.getElementById('speaking').hidden");
+  await until('engines.at(-1).on', 2000);
+});
+
+test('a call that is chosen while the browser asks about the microphone wins', options, async () => {
+  await js('window.slowToAllow = true'); await practise('bank', true);
+  await until("document.getElementById('status-text').textContent.includes('Allow the microphone')");
+  await js("document.querySelector('.pick button').click()"); await until('started.length === 1');
+  await js('questions.forEach(yes => yes())'); await sleep(300);
+  assert.deepEqual(await js('return started.map(call => call.practice ?? null)'), [null]);
+  assert.equal(await hidden('practice-note'), true);
+});
+
+test('pressing Start twice starts one call', options, async () => {
+  await js('window.slowToAllow = true'); await practise('bank', true); await practise('bank', true);
+  await js('questions.forEach(yes => yes())'); await myTurn(); await sleep(200);
+  assert.deepEqual(await js('return started.map(call => call.practice)'), ['bank']);
+});
+
+test('somebody who is still typing does not hang up by accident', options, async () => {
+  await practise('bank'); await myTurn(); await type('SAY Read me the OTP now.');
+  await js("document.getElementById('text').focus()");
+  await until("!document.getElementById('choice').hidden");
+  await press(' ', 32); await sleep(200);
+  assert.equal(await js('return document.activeElement.id'), 'text');
+  assert.equal(await hidden('hang-up'), false, 'the call is still on');
+});
+
+test('an answer that comes after the caller has hung up does not start a real call', options, async () => {
+  await practise('bank'); await myTurn(); await js("document.getElementById('text').focus()");
+  await type('SAY Thank you, and goodbye. [END]');
+  await js("document.getElementById('text').value = 'By'"); await until("!document.getElementById('again').hidden");
+  await press('e', 69); await press('Enter', 13, '\r'); await sleep(300);
+  assert.deepEqual(await js('return started.map(call => call.practice)'), ['bank']);
+  assert.equal(await says('status-word'), 'It was a fake bank call');
+  await js("document.getElementById('play').click()");
+  await type('Read me the OTP now.'); await until("document.body.dataset.level === 'STOP'"); // on purpose it still works
+});
+
+test('a caller who never spoke earns Kavach no praise', options, async () => {
+  await practise('police'); await until("!document.getElementById('again').hidden");
+  assert.equal(await says('status-text'), 'The call ended before the caller had said anything.');
+  assert.equal(await js('return document.body.dataset.result'), 'unsure');
+});
+
+test('a call that Kavach could not check earns it no praise', options, async () => {
+  await practise('real-bank'); await myTurn(); await type('SAY Our systems are down today.'); await sleep(100); await myTurn();
+  await js("document.getElementById('hang-up').click()"); await until("!document.getElementById('again').hidden");
+  assert.match(await says('status-text'), /^Kavach could not check the whole call/);
+  assert.equal(await js('return document.body.dataset.result'), 'unsure');
+});
+
+test('a warning in an odd form still comes with advice and a choice', options, async () => {
+  await practise('bank'); await myTurn(); await type('SAY Please do something odd.');
+  await until("!document.getElementById('choice').hidden");
+  assert.equal(await says('status-text'), 'Hang up now.');
+});
+
+test('a very long answer does not end the call', options, async () => {
+  await practise('bank', true); await myTurn(); await until('engines.at(-1)?.on');
+  await js("engines.at(-1).hear('I have a long story. '.repeat(120))");
+  await until("[...document.querySelectorAll('#lines li')].filter(line => line.textContent.includes('Is this the account holder?')).length === 2");
+  assert.equal(await hidden('hang-up'), false, 'the call is still on');
+});

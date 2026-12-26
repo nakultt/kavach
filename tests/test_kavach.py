@@ -30,6 +30,18 @@ def test_parse_verdict(text, expected):
     assert parse_verdict(text) == expected
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("STOP: Hang up now.", ("STOP", "Hang up now.", "")),
+    ("STOP - Hang up now.|otp-request", ("STOP", "Hang up now.", "otp-request")),
+    ("STOP Hang up now.", ("STOP", "Hang up now.", "")),
+    ("WATCH: Ask for their name.|", ("WATCH", "Ask for their name.", "")),
+    ("SAFE: Nothing odd so far.", ("SAFE", "", "")),
+    ("Stop talking to them. Hang up.", ("STOP", "Stop talking to them. Hang up.", "")),  # an ordinary sentence, on a scam call
+])
+def test_a_verdict_without_its_bar_is_still_a_warning(text, expected):
+    assert parse_verdict(text, "STOP" if text.startswith("Stop") else "SAFE") == expected
+
+
 @pytest.mark.parametrize("reached, expected", [
     ("STOP", ("STOP", "No. You never need a PIN to receive money.", "")),
     ("SAFE", ("SAFE", "", "")),

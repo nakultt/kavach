@@ -7,13 +7,16 @@
 // hear(on): turns the microphone on or off.
 // sendLine(speaker, text): gives a line to Kavach. Done when the call may go on.
 // onEnd(reason): called once. 'over': the caller hung up. 'silence', 'failed', or the reason given to stop().
+const LONGEST = 2000; // characters of an answer that the server takes for the caller. Kavach gets all of it.
+
 export function converse({ turn, think, speak, hear, sendLine, onEnd, answerPause, silence }) {
   let ended = false, halted = false;
+  const microphone = on => { if (!ended) hear(on); }; // after the end it may belong to another call
   let parts = [], typed = false, timer, finish = null; // the person's answer so far, and how to end their turn
 
   function stop(reason) {
     if (ended) return;
-    ended = true; clearTimeout(timer); hear(false); finish?.(); onEnd(reason);
+    microphone(false); ended = true; clearTimeout(timer); finish?.(); onEnd(reason);
   }
 
   // Each sentence goes to Kavach once it has been heard, and the caller talks on while Kavach checks it.
@@ -30,12 +33,12 @@ export function converse({ turn, think, speak, hear, sendLine, onEnd, answerPaus
       if (halted) break; // cut off by Kavach, so it was never quite said
       said = true; checks.push(sendLine('caller', sentence.text));
     }
-    if (!over && !halted) hear(true); // at once, because people answer before Kavach has finished
+    if (!over && !halted) microphone(true); // at once, because people answer before Kavach has finished
     await Promise.all(checks);
     if (ended) return;
     if (over) return stop(said ? 'over' : 'failed');
     if (halted && !said) return callerSpeaks(request, []); // cut off before a word, so the person still waits for a reply
-    hear(true);
+    microphone(true);
   }
 
   // The person's turn is over after a pause, at once if they typed, or when they have said nothing for long.
@@ -45,7 +48,7 @@ export function converse({ turn, think, speak, hear, sendLine, onEnd, answerPaus
   }
   async function personAnswers() {
     await new Promise(resolve => { finish = resolve; wait(); });
-    finish = null; clearTimeout(timer); hear(false);
+    finish = null; clearTimeout(timer); microphone(false);
     const answer = parts.join(' ');
     parts = []; typed = false;
     return answer;
@@ -62,7 +65,7 @@ export function converse({ turn, think, speak, hear, sendLine, onEnd, answerPaus
       silences = answer ? 0 : silences + 1;
       if (silences > 1) return stop('silence');
       if (answer) checks.push(sendLine('person', answer));
-      request = { answer, silent: !answer };
+      request = { answer: answer.slice(-LONGEST), silent: !answer };
     }
   })().catch(() => stop('failed'));
 
@@ -73,16 +76,19 @@ export function converse({ turn, think, speak, hear, sendLine, onEnd, answerPaus
     answer(text, whole = false) { // a part of the answer, or all of it
       if (ended) return;
       parts.push(text); typed ||= whole;
-      if (!whole) think(parts.join(' '));
+      if (!whole) think(parts.join(' ').slice(-LONGEST));
       wait();
     },
   };
 }
 
 // What the person learns when the call is over.
-export function resultOf({ title, scam, level, stopped_by }) {
+// lines: how many the caller said. unchecked: how many of the call's lines only the fixed rules have seen.
+export function resultOf({ title, scam, level, stopped_by, lines, unchecked }) {
   const [mark, text] = level === 'STOP'
     ? scam ? ['right', `Kavach told you to hang up after: “${stopped_by}”`] : ['wrong', `Kavach was wrong to stop it after: “${stopped_by}”`]
+    : !lines ? ['unsure', 'The call ended before the caller had said anything.']
+    : unchecked ? ['unsure', 'Kavach could not check the whole call, because Moss was not available.']
     : scam
       ? ['unsure', level === 'WATCH' ? 'The call ended when Kavach had only asked you to be careful.' : 'The call ended before Kavach had noticed anything.']
       : ['right', level === 'WATCH' ? 'Kavach asked you to be careful, but did not stop the call.' : 'Kavach stayed quiet, as it should.'];
