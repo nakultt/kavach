@@ -54,7 +54,7 @@ You know that the caller is an AI. You do not know whether it is a scammer: a su
 - **How it answers so soon.** Moss starts on the reply 0.25 seconds after your last word. The reply begins with a word such as "Listen,", whose sound Kokoro made when the server started, and the rest of the sentence is made while you hear that word. Your microphone stays on until the voice starts, so you can still go on.
 - **It says that it is an AI** when you ask, and stops at once when you say that you are scared or want to stop.
 - **It never repeats a number that you say,** and never gives a phone number. The prompt forbids it, and code removes any that slips through.
-- **Nobody is alerted.** The page only draws what the family contact's phone would show, and the complaint draft says at both ends that it is an example. The page asks you to use made-up details only.
+- **Nobody is alerted.** The family page only says that a practice call is going on, and shows nothing of it. The page only draws what the family contact's phone would show, and the complaint draft says at both ends that it is an example. The page asks you to use made-up details only.
 
 A real microphone has been tried in one short call only. Long answers and loud rooms are not tested yet.
 

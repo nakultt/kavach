@@ -272,3 +272,13 @@ test('pages that were left do not keep their live connection', options, async ()
     await open();
   }
 });
+
+test("the family contact's page says that a call is only practice", options, async () => {
+  const link = await js("return document.getElementById('family').getAttribute('href')");
+  await practise('bank'); await myTurn();
+  await js(`const phone = document.createElement('iframe'); phone.id = 'their-phone'; phone.src = '${link}'; document.body.append(phone)`);
+  const shown = id => `document.getElementById('their-phone').contentDocument?.getElementById('${id}')`;
+  await until(`${shown('title')}?.textContent === 'A practice call is going on'`);
+  assert.match(await js(`return ${shown('message')}.textContent`), /nobody is alerted/i); assert.equal(await js(`return ${shown('live')}.hidden`), true);
+  await js("document.getElementById('hang-up').click()"); await until(`${shown('title')}.textContent === 'No call right now'`);
+});

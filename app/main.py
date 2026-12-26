@@ -50,16 +50,22 @@ def in_background(job) -> None:
     task.add_done_callback(tasks.discard)
 
 
+def practice_is_over(call: Call) -> None:
+    for family in [f for f in families.values() if f.practice is call]:
+        family.set_practice(None)
+
+
 def forget_old_calls() -> None:
     for old in [c for c in calls.values() if time.time() - c.started >= CALL_AGE]:
         del calls[old.id]
         Agent.drop_draft(old)
         if old.practice:
             old.practice.hang_up()
+            practice_is_over(old)
         if old.family and old.family.call is old:
             old.family.call = None
             old.family.publish("waiting")
-    for quiet in [f for f in families.values() if not f.call and not f.listeners]:
+    for quiet in [f for f in families.values() if not f.call and not f.practice and not f.listeners]:
         del families[quiet.id]
 
 
@@ -178,8 +184,8 @@ def alert_family(call: Call):
 
     def alert(text: str) -> int:
         family = call.family
-        if family.call is not call:  # the family page may be on a newer call, but an alert comes first
-            family.call = call
+        if family.call is not call or family.practice:  # the family page may be on a newer call, but an alert comes first
+            family.call, family.practice = call, None
             family.publish("snapshot", **call.snapshot())
         now = linked(family)
         in_background(deliver(text, now))
@@ -218,9 +224,11 @@ async def start_call(request: Request, new: NewCall | None = None):
     calls[call.id] = call
     if new and new.practice:
         call.practice = Practice(new.practice, app.state.agent.client, app.state.voice)
-    elif new and new.family:  # never for a practice call: a made-up scam must not frighten a real family
+        if new.family:  # call.family stays empty: a made-up scam must not frighten a real family
+            find_family(new.family).set_practice(call)
+    elif new and new.family:
         call.family = find_family(new.family)
-        call.family.call = call
+        call.family.call, call.family.practice = call, None
         call.on_alert = alert_family(call)
         call.family.publish("snapshot", **call.snapshot())
     return call.snapshot()
@@ -334,6 +342,7 @@ async def end_practice(call_id: str):
     """Somebody has hung up. Now the page may know who was calling."""
     call = find_practice(call_id)
     call.practice.hang_up()
+    practice_is_over(call)
     role = ROLES[call.practice.role]
     return {"title": role.title, "scam": role.scam, "level": call.level, "stopped_at": call.stopped_at,
             "stopped_by": call.lines[call.stopped_at - 1]["text"] if call.stopped_at else None,
@@ -354,8 +363,7 @@ async def read_family(family_id: str):
 @app.get("/api/family/{family_id}/events")
 async def family_events(family_id: str):
     family = find_family(family_id)
-    first = {"type": "snapshot", **family.call.snapshot()} if family.call else {"type": "waiting"}
-    return events(asyncio.Queue(), family.listeners, first, lambda: families.get(family.id) is family)
+    return events(asyncio.Queue(), family.listeners, family.showing(), lambda: families.get(family.id) is family)
 
 
 @app.post("/api/family/{family_id}/phone")

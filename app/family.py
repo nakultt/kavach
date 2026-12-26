@@ -32,7 +32,23 @@ RETRIES = (1, 4, 10)  # seconds before each new try of an alert that did not get
 class Family:
     id: str
     call: Call | None = None
+    practice: Call | None = None  # a call with the AI caller. The family pages only learn that there is one
     listeners: set = field(default_factory=set)  # open family pages
+
+    def showing(self) -> dict:
+        """What a family page shows now. Practice never hides an alert."""
+        if self.practice and not (self.call and self.call.alerts):
+            return {"type": "practice"}
+        return {"type": "snapshot", **self.call.snapshot()} if self.call else {"type": "waiting"}
+
+    def set_practice(self, call: Call | None) -> None:
+        before = self.showing()["type"]
+        self.practice = call
+        if call and self.call and not self.call.alerts:
+            self.call = None  # they have moved on from it; an alert would still bring it back
+        now = self.showing()
+        if now["type"] != before:
+            self.publish(now.pop("type"), **now)
 
     def publish(self, event: str, /, **data) -> None:
         for queue in self.listeners:

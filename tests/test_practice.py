@@ -484,9 +484,35 @@ def test_only_a_real_call_alerts_the_linked_phone(web, phone, who, alerts):
     assert len(PushService.received) == 1 + alerts
 
 
-def test_the_family_page_does_not_show_a_practice_call(web):
+def test_the_family_page_says_that_it_is_only_practice_and_shows_nothing_of_it(web):
+    first = PracticeCall(web, [], ["STOP|Hang up."], family=FAMILY)
+    family = main.families[FAMILY]
+    assert family.showing() == {"type": "practice"} and family.call is None
+    page = asyncio.Queue()
+    family.listeners.add(page)
+    first.say("caller", "Read me the OTP.")
+    assert page.empty()
+    second = PracticeCall(web, family=FAMILY)
+    first.end()  # the end of the call before comes late
+    assert family.showing() == {"type": "practice"}
+    second.end()
+    assert [page.get_nowait()["type"] for _ in range(page.qsize())] == ["waiting"]
+
+
+def test_after_practice_an_older_quiet_call_does_not_come_back_on_the_family_page(web):
+    PracticeCall(web, who=None, family=FAMILY)
+    PracticeCall(web, family=FAMILY).end()
+    assert main.families[FAMILY].showing() == {"type": "waiting"}
+
+
+def test_a_real_call_comes_before_practice_on_the_family_page(web):
     PracticeCall(web, family=FAMILY)
-    assert FAMILY not in main.families or main.families[FAMILY].call is None
+    real = PracticeCall(web, [], ["STOP|Hang up."], who=None, family=FAMILY)
+    family = main.families[FAMILY]
+    assert family.showing()["type"] == "snapshot"
+    real.say("caller", "Read me the OTP.")
+    PracticeCall(web, family=FAMILY).end()
+    assert family.showing()["type"] == "snapshot" and family.showing()["alerts"]  # practice never hides an alert
 
 
 def test_an_ordinary_call_has_no_caller_to_ask(web):

@@ -18,7 +18,8 @@ function setOffline(why) {
 function warn(text) { say('Call them now', text); navigator.vibrate?.([300, 100, 300]); }
 
 const on = {
-  waiting() { callId = null; nameScam(null); document.body.dataset.level = 'READY'; $('lines').replaceChildren(); $('live').hidden = true; $('release').hidden = true; say('No call right now', 'You will see it here when Kavach starts listening to a call.'); },
+  waiting(title = 'No call right now', message = 'You will see it here when Kavach starts listening to a call.') { callId = null; alerted = false; document.body.removeAttribute('data-offline'); nameScam(null); document.body.dataset.level = 'READY'; $('lines').replaceChildren(); $('live').hidden = true; $('release').hidden = true; say(title, message); },
+  practice() { on.waiting('A practice call is going on', 'Your family member is practising with an AI caller, so nobody is alerted. A real call will appear here.'); },
   snapshot(m) {
     callId = m.id; document.body.dataset.level = m.level; nameScam(m.scam); $('live').hidden = false;
     $('lines').replaceChildren(); m.lines.forEach(addLine); $('release').hidden = !m.paused;
@@ -37,7 +38,7 @@ const on = {
 let source;
 function connect() {
   source = new EventSource(`/api/family/${family}/events`);
-  source.onmessage = e => { $('lost').hidden = true; const m = JSON.parse(e.data); on[m.type]?.(m); };
+  source.onmessage = e => { $('lost').hidden = true; const m = JSON.parse(e.data); if (m.type === 'waiting') on.waiting(); else on[m.type]?.(m); };
   source.onerror = () => { $('lost').hidden = false; if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000); };
 }
 connect();
