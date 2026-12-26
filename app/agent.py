@@ -37,6 +37,7 @@ moss_sdk._LIMITS = httpx.Limits(max_connections=1000, max_keepalive_connections=
 # So the call so far is loaded in the pause between two lines, and its last block is filled to the end with some of
 # these rules. The next line then needs one new block, unless it is very long. The numbers are tokens on moss/fastlane-1.
 BLOCK = 64
+FRAME = 10  # tokens that the model puts after the last message
 REMINDERS = {
     "Be brief.": 3,
     "Most calls are ordinary.": 5,
@@ -173,13 +174,25 @@ class Agent:
         self.timings: deque[dict] = deque(maxlen=1000)
         self.spent = {"requests": 0, "input": 0, "cached": 0, "output": 0}
         self._loads: set[asyncio.Task] = set()
+        self._opening = "", ""  # a prompt that was measured, and what the first line of a call starts with then
+
+    async def _load(self, items: list[dict]):
+        """Have Moss read a prompt, for its cache. The one word that it answers is not used."""
+        return await self.client.responses.create(
+            model=MODEL, input=items, cache=False, max_output_tokens=1, **self.playbooks.request)
+
+    def _opening_filler(self) -> str:
+        prompt, filler = self._opening
+        return filler if prompt == self.playbooks.request["instructions"] else ""
 
     async def warm_up(self) -> None:
-        """Open the connection and fill the prefix cache just before a call needs them."""
+        """Open the connection and load the prompt, up to where the first line of a call begins."""
+        request, say = self.playbooks.request, lambda text: [{"role": "user", "content": text}]
         try:
-            await self.client.responses.create(
-                model=MODEL, input="CALLER: Hello?", cache=False, max_output_tokens=4, **self.playbooks.request
-            )
+            if request["instructions"] != self._opening[0] and not request.get("retrieve", True):
+                measured = await self._load(say("x"))  # one token
+                self._opening = request["instructions"], reminder(measured.usage.input_tokens - 1 - FRAME)
+            await self._load(say(self._opening_filler() or "CALLER:"))
         except InferenceError as error:
             log.warning("Moss warm-up failed: %s", error)
 
@@ -234,30 +247,25 @@ class Agent:
         self.drop_draft(call)
         return None
 
-    @staticmethod
-    def _next_item(call: Call, line: dict) -> dict:
+    def _next_item(self, call: Call, line: dict) -> dict:
         item = _as_input(line)
-        return {**item, "content": call.loaded + item["content"]}
+        return {**item, "content": (call.loaded if call.voice_items else self._opening_filler()) + item["content"]}
 
     def _read_ahead(self, call: Call, usage) -> None:
         """Use the pause after a line to load the call so far into Moss's cache, up to where the next line begins."""
         if usage and not self.playbooks.request.get("retrieve", True):  # a search would change the prompt every time
-            load = asyncio.create_task(self._load(call, reminder(usage.input_tokens + usage.output_tokens - 1)))
+            load = asyncio.create_task(self._load_call(call, reminder(usage.input_tokens + usage.output_tokens - 1)))
             self._loads.add(load)
             load.add_done_callback(self._loads.discard)
 
-    async def _load(self, call: Call, filler: str) -> None:
-        items = list(call.voice_items)
+    async def _load_call(self, call: Call, filler: str) -> None:
+        known = len(call.voice_items)
         try:
-            response = await self.client.responses.create(
-                model=MODEL, input=[*items, {"role": "user", "content": filler or "CALLER:"}],
-                cache=False, max_output_tokens=1, **self.playbooks.request,
-            )
+            self._count((await self._load([*call.voice_items, {"role": "user", "content": filler or "CALLER:"}])).usage)
         except InferenceError as error:  # it is only a head start
             log.info("Could not read ahead: %s", error)
             return
-        self._count(response.usage)
-        if len(call.voice_items) == len(items):  # otherwise the next line was faster
+        if len(call.voice_items) == known:  # otherwise the next line was faster
             call.loaded = filler
 
     async def _voice(self, call: Call, line: dict, known: asyncio.Future) -> dict:

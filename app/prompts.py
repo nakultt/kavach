@@ -12,9 +12,10 @@ Use one of these forms even when PERSON asks a question: put the answer inside i
 
 SAFE: an ordinary call. Most calls are ordinary. Money, fees, delivery PINs or a police station are not suspicious by themselves.
 WATCH: an unexpected caller claims authority, a threat, a prize or an urgent problem, but has not yet asked for anything harmful.
-STOP: the caller threatens arrest, demands secrecy, or asks for a transfer, deposit, OTP, PIN, CVV, app install or screen share under a pretext. Also STOP when PERSON is about to do one of these for such a caller.
+STOP: the caller threatens arrest, demands secrecy, or asks for a transfer, deposit, OTP, PIN, CVV, app install or screen share under a pretext. Also STOP when PERSON is about to do one of these because the caller asked for it.
 
 STOP needs a harmful request, an arrest threat or a secrecy demand that the caller has actually spoken. Alarming news alone is not enough: a bank that reports a strange payment, blocks the card and asks for nothing is SAFE.
+Only what the caller says makes a call a scam. When PERSON asks or offers something first, such as "Do you need my OTP?" or "Shall I install an app?", that is WATCH: tell them never to share or do it. It is STOP only if the caller then says yes.
 Codes for a parcel, gas cylinder or cab that PERSON ordered are SAFE to give to the delivery person or driver. A code asked for to cancel or confirm something PERSON did not order is STOP.
 
 Judge the whole call so far, not only the last line. Once a call has reached STOP it stays STOP unless PERSON has hung up.

@@ -135,6 +135,29 @@ class SlowToLoad(ScriptedMoss):
         return await super().create(**request)
 
 
+async def test_the_first_line_of_a_call_is_prepared_too():
+    moss = ScriptedMoss(["SAFE"])
+    agent = Agent(client=moss)
+    await agent.warm_up()
+    loaded = moss.requests[-1]["input"][0]["content"]
+    assert loaded.startswith("[REMINDER ")
+    await agent.hear(Call(), "caller", "Good morning")
+    assert voice_requests(moss)[0]["input"] == [{"role": "user", "content": loaded + "CALLER: Good morning"}]
+
+
+async def test_the_prompt_is_measured_once_and_again_only_when_it_has_changed():
+    moss, playbooks = ScriptedMoss(["SAFE"]), Playbooks()
+    agent = Agent(client=moss, playbooks=playbooks)
+    await agent.warm_up(), await agent.warm_up()
+    assert len(moss.requests) == 3
+    playbooks.add_from_index([{"id": "new-scam", "text": "A new trick.", "name": "new scam"}])
+    await agent.hear(Call(), "caller", "Good morning")
+    assert voice_requests(moss)[0]["input"][0]["content"] == "CALLER: Good morning"  # what was loaded no longer fits
+    before = len(moss.requests)
+    await agent.warm_up()
+    assert len(moss.requests) - before >= 2 and "A new trick." in moss.requests[-1]["instructions"]
+
+
 async def test_a_line_that_comes_at_once_does_not_wait_for_it():
     moss = SlowToLoad(["SAFE"], ["SAFE"])
     await play(moss, "Good morning", "Who is this?")
