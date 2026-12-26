@@ -59,12 +59,13 @@ class TwoSidedMoss(ScriptedMoss):
 
     def __init__(self, turns=(), verdicts=()):
         super().__init__(*([verdict] for verdict in verdicts))
-        self.turns, self.asked = [turn if isinstance(turn, list) else [turn] for turn in turns], []
+        self.turns, self.asked, self.moves = [turn if isinstance(turn, list) else [turn] for turn in turns], [], []
 
     async def create(self, **request):
         if not request.get("instructions", "").startswith("You are an actor"):
             return await super().create(**request)
         self.asked.append(request["input"])
+        self.moves.append(request["instructions"].splitlines()[-1])
         return Writing(self.turns.pop(0))
 
 
@@ -106,7 +107,7 @@ async def test_a_sentence_can_be_spoken_before_the_next_one_is_written():
 @pytest.mark.parametrize("written, spoken", [
     ("Hello. Am I speaking to the account holder? Good.", ["Hello. Am I speaking to the account holder?", "Good."]),
     ("I am calling for Mr. Rathore of the CBI. Listen to me now.", ["I am calling for Mr. Rathore of the CBI.", "Listen to me now."]),
-    ("This is one more sentence. " * 9, ["This is one more sentence."] * 3),
+    ("This one is short. So is this one. And here is a third. Never this one. ", ["This one is short.", "So is this one.", "And here is a third."]),
 ], ids=["a very short one waits for the next", "a title does not end one", "at most three in a turn"])
 async def test_how_a_turn_is_cut_into_sentences(written, spoken):
     assert [part["text"] for part in await said(caller(written)[1])] == spoken
@@ -114,6 +115,23 @@ async def test_how_a_turn_is_cut_into_sentences(written, spoken):
 
 async def test_a_sentence_always_fits_in_one_line_of_a_call():
     assert [len(part["text"]) <= 400 for part in await said(caller("and then " * 90 + "it ended.")[1])] == [True]
+
+
+async def test_the_story_moves_on_even_if_the_person_only_asks_questions():
+    moss, practice = caller(*["I am calling from your bank."] * 7)
+    await said(practice)
+    practice.think_ahead([], "Who is this?")  # an early start is already for the next turn
+    for _ in range(5):
+        async for _ in practice.speak([], "Who is this?", False):
+            pass
+    assert moss.moves == [f"Now make move {n}." for n in (1, 2, 3, 4, 4, 4)]
+
+
+async def test_a_question_is_not_asked_again_in_the_same_words():
+    _, practice = caller("I am Arjun Mehta. Is this the account holder?", "I am calling from your bank. Is this the account holder?",
+                         "Is this the account holder?")
+    turns = [[part["text"] for part in await said(practice)] for _ in range(3)]
+    assert turns == [["I am Arjun Mehta.", "Is this the account holder?"], ["I am calling from your bank."], ["Is this the account holder?"]]
 
 
 async def test_a_goodbye_in_three_sentences_still_ends_the_call():

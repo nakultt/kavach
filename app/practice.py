@@ -17,6 +17,7 @@ from .voice import CALLER
 
 log = logging.getLogger("kavach")
 TURNS = 10  # how often the caller speaks in one call
+MOVES = 4  # steps in each story below. The caller makes one in each turn, so that it does not get stuck on a question
 ASKS = 4 * TURNS  # requests for the caller's words in one call, early starts included
 SENTENCES = 3  # the most the caller says in one turn
 RECENT = 40  # lines of the call that the caller gets to see, so that a very long one does not become expensive
@@ -36,6 +37,7 @@ Answer what the person just said, as this caller would. Never say the same thing
 You do not know who the person is. Never address them by a name, and never as sir, madam or ma'am.
 Use invented names only. You may say "CBI" or "your bank", but name no real bank, company or person. Never give a phone number, link, account or UPI ID.
 The person has been told to use made-up details. Never repeat a number, code, address or name that they tell you. If they say that a detail is real, ask them to use only made-up ones.
+If they ask whether you are a real person or an AI, say "I am an AI that plays this caller." and go on.
 If they only doubt the caller, stay in the role. But if they say that they are scared, upset or unwell, or ask to stop, leave the role at once: say kindly "This was only a practice call." and end it.
 When the call has come to its natural end, finish your line with {END}."""
 
@@ -121,7 +123,7 @@ class Practice:
         self._reply: Reply | None = None  # what the caller is saying now
         self._draft: tuple[list[str], Reply, asyncio.Task] | None = None  # an answer started before the person had finished
 
-    def _ask(self, lines: list[dict], answer: str, silent: bool) -> Reply:
+    def _ask(self, lines: list[dict], answer: str, silent: bool, turn: int) -> Reply:
         self._asks += 1
         self._heard = _digits(" ".join([line["text"] for line in lines if line["speaker"] == "person"] + [answer]))
         if answer:  # the page also sends it to Kavach, so all of it, a part or nothing may be on record already
@@ -130,7 +132,8 @@ class Practice:
                 lines.pop()
             lines.append({"speaker": "person", "text": answer})
         return Reply(lambda: self._client.responses.create(
-            model=MODEL, instructions=f"{STAGE}\n\n{ROLES[self.role].brief}", input=to_messages(lines, silent),
+            model=MODEL, input=to_messages(lines, silent),
+            instructions=f"{STAGE}\n\n{ROLES[self.role].brief}\n\nNow make move {min(turn, MOVES)}.",
             stream=True, cache=False, retrieve=False, max_output_tokens=90,
         ))
 
@@ -142,7 +145,7 @@ class Practice:
         if self.over or self._asks >= ASKS - TURNS:  # a turn itself must always be possible
             return False
         self._drop_draft()
-        reply = self._ask(lines, answer, False)
+        reply = self._ask(lines, answer, False, self._turns + 1)
         self._draft = key, reply, asyncio.create_task(self._prepare_voice(reply))
         return True
 
@@ -195,20 +198,22 @@ class Practice:
         """The caller's next sentences, each as soon as it is complete. After the last one of the call, it says so."""
         self._turns += 1
         before = len(self.said)
-        reply = self._take_draft(answer) or self._ask(lines, answer, silent)
+        new = lambda text: len(self.said) == before or words(text) not in map(words, self.said)  # a repeated question is left out
+        reply = self._take_draft(answer) or self._ask(lines, answer, silent, self._turns)
         for last_try in (False, True):
             self._reply, text, done = reply, "", 0
             try:
                 async for text in reply.updates():
                     while not self.over and len(self.said) - before < SENTENCES and (end := _first_sentence(text[done:])):
                         sentence, done = text[done : done + end], done + end
-                        yield self._say(sentence)
+                        if new(sentence):
+                            yield self._say(sentence)
                     if self.over:
                         break
                 else:
                     if not text:
                         raise NoAnswer("an empty answer")
-                    if not self.over and len(self.said) - before < SENTENCES and _spoken(text[done:]):
+                    if not self.over and len(self.said) - before < SENTENCES and _spoken(text[done:]) and new(text[done:]):
                         yield self._say(text[done:])
                 break
             except NoAnswer as error:
@@ -218,7 +223,7 @@ class Practice:
                     break
             finally:
                 reply.cancel()
-            reply = self._ask(lines, answer, silent)  # one slow or failed request must not end the call
+            reply = self._ask(lines, answer, silent, self._turns)  # one slow or failed request must not end the call
         self.over = self.over or END in text or bool(_LEFT_THE_ROLE.search(text))
         if self.over or len(self.said) == before or self._turns >= TURNS:
             self.over = True

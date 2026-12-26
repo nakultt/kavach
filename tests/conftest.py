@@ -20,7 +20,7 @@ b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    for name in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY", "ANTHROPIC_API_KEY"):
+    for name in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     main.calls.clear(), main.families.clear(), main.today.update(date="")
