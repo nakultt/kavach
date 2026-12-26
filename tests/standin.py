@@ -1,8 +1,11 @@
-"""A stand-in for Moss that answers from a script. Used by the tests, never by the app."""
+"""Stand-ins for Moss and the push services, which answer from a script. Used by the tests, never by the app."""
 
 import json
+from http.server import BaseHTTPRequestHandler
 
 from moss.inference import Response, ResponseFunctionToolCall, ResponseStreamEvent, ResponseUsage
+
+FAMILY = "A" * 22
 
 
 class Stream:
@@ -41,3 +44,17 @@ class ScriptedMoss:
     @property
     def tool_requests(self):
         return [r for r in self.requests if "tools" in r]
+
+
+class PushService(BaseHTTPRequestHandler):
+    status, received = [201], []  # the last status is repeated
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["content-length"]))
+        self.received.append((self.headers, body))
+        self.send_response(self.status.pop(0) if len(self.status) > 1 else self.status[0])
+        self.send_header("location", "http://127.0.0.1:9/inside")
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass

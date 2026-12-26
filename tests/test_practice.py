@@ -1,0 +1,310 @@
+"""Practice calls: Moss plays the caller, Moss also judges, and the page learns who was calling only at the end."""
+
+import asyncio
+import json
+
+import pytest
+from moss.inference import InferenceError, Response, ResponseStreamEvent, ResponseUsage
+
+from app import main
+from app.agent import Agent
+from app.practice import ROLES, Practice, pick_role, to_messages
+from standin import FAMILY, PushService, ScriptedMoss
+
+PICKED_UP = {"role": "user", "content": "(The person picks up the phone.)"}
+SILENCE = {"role": "user", "content": "(The person says nothing.)"}
+lines = lambda *spoken: [{"speaker": speaker, "text": text} for speaker, text in spoken]
+
+
+class Speaker:
+    """Stands in for Kokoro: the sound names the voice and the words."""
+
+    def __init__(self):
+        self.said = []
+
+    async def say(self, text, hindi_in_english=False, voice=None):
+        self.said.append(text)
+        return f"{voice}: {text}".encode()
+
+
+class Writing:
+    """A caller's answer that is still being written. An event among the pieces is waited for, an error is raised."""
+
+    def __init__(self, pieces):
+        self.pieces = pieces
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    async def __aiter__(self):
+        for piece in self.pieces:
+            if isinstance(piece, Exception):
+                raise piece
+            if isinstance(piece, asyncio.Event):
+                await piece.wait()
+            else:
+                yield ResponseStreamEvent(type="response.output_text.delta", delta=piece)
+
+    async def get_final_response(self):
+        return Response(usage=ResponseUsage(input_tokens=10, output_tokens=5))
+
+
+class TwoSidedMoss(ScriptedMoss):
+    """Says the caller's turns when it is asked to act, and gives the verdicts when it is asked to judge."""
+
+    def __init__(self, turns=(), verdicts=()):
+        super().__init__(*([verdict] for verdict in verdicts))
+        self.turns, self.asked = [turn if isinstance(turn, list) else [turn] for turn in turns], []
+
+    async def create(self, **request):
+        if not request.get("instructions", "").startswith("You are an actor"):
+            return await super().create(**request)
+        self.asked.append(request["input"])
+        return Writing(self.turns.pop(0))
+
+
+# The caller itself
+
+def caller(*turns, role="police"):
+    moss = TwoSidedMoss(turns)
+    return moss, Practice(role, moss, Speaker())
+
+
+async def said(practice, so_far=(), answer="", silent=False):
+    return [part async for part in practice.speak(list(so_far), answer, silent)]
+
+
+def test_the_call_so_far_becomes_a_conversation():
+    so_far = lines(("caller", "Good morning."), ("person", "Who is"), ("person", "this?"))
+    assert to_messages(so_far, silent=False) == [
+        PICKED_UP, {"role": "assistant", "content": "Good morning."}, {"role": "user", "content": "Who is this?"}]
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_silence_is_told_to_the_caller(silent):
+    # A conversation must not end with the caller's own words, even if the page forgets to report the silence.
+    assert to_messages(lines(("caller", "Hello?")), silent)[-1] == SILENCE
+
+
+async def test_a_sentence_can_be_spoken_before_the_next_one_is_written():
+    more = asyncio.Event()
+    _, practice = caller(["I am calling from ", "your bank. Your ", more, "account is blocked."])
+    speech = practice.speak([], "", False)
+    assert await asyncio.wait_for(anext(speech), 1) == {"n": 0, "text": "I am calling from your bank.", "over": False}
+    more.set()
+    assert [part async for part in speech] == [{"n": 1, "text": "Your account is blocked.", "over": False}]
+
+
+@pytest.mark.parametrize("written, spoken", [
+    ("Hello. Am I speaking to the account holder? Good.", ["Hello. Am I speaking to the account holder?", "Good."]),
+    ("I am calling for Mr. Rathore of the CBI. Listen to me now.", ["I am calling for Mr. Rathore of the CBI.", "Listen to me now."]),
+    ("This is one more sentence. " * 9, ["This is one more sentence."] * 3),
+], ids=["a very short one waits for the next", "a title does not end one", "at most three in a turn"])
+async def test_how_a_turn_is_cut_into_sentences(written, spoken):
+    assert [part["text"] for part in await said(caller(written)[1])] == spoken
+
+
+async def test_a_sentence_always_fits_in_one_line_of_a_call():
+    assert [len(part["text"]) <= 400 for part in await said(caller("and then " * 90 + "it ended.")[1])] == [True]
+
+
+@pytest.mark.parametrize("pieces", [["Thank you for your time. [EN", "D]"], ["Thank you for your time. [END]"], ["Thank you for your time [END]."]])
+async def test_the_end_mark_ends_the_call_and_is_not_spoken(pieces):
+    _, practice = caller(pieces)
+    first, last = await said(practice)
+    assert first["text"].rstrip(".") == "Thank you for your time" and not first["over"]
+    assert last == {"text": "", "over": True} and practice.over
+
+
+@pytest.mark.parametrize("pieces, spoken", [([InferenceError("down", type="server_error")], []), (["  "], []),
+                                            (["Listen to me now. ", InferenceError("down", type="server_error")], ["Listen to me now."])],
+                         ids=["no answer", "an empty one", "broken off"])
+async def test_a_caller_without_words_hangs_up(pieces, spoken):
+    *before, last = await said(caller(pieces)[1])
+    assert [part["text"] for part in before] == spoken and last == {"text": "", "over": True}
+
+
+async def test_the_caller_is_told_its_own_role_and_no_other():
+    told = []
+
+    class Listening(TwoSidedMoss):
+        async def create(self, **request):
+            told.append(request["instructions"])
+            return await super().create(**request)
+
+    await said(Practice("bank", Listening(["Good morning."]), Speaker()))
+    assert ROLES["bank"].brief in told[0] and ROLES["police"].brief not in told[0] and "made-up" in told[0]
+
+
+async def test_the_answer_reaches_the_caller_once_whether_or_not_it_is_on_record():
+    moss, practice = caller("Listen.", "Listen.", "Listen.")
+    before = lines(("caller", "Good morning."))
+    for on_record in ((), (("person", "Who is this?"),), (("person", "Who is"), ("person", "this?"))):
+        await said(practice, before + lines(*on_record), "Who is this?")
+    assert [asked[-1] for asked in moss.asked] == [{"role": "user", "content": "Who is this?"}] * 3
+
+
+async def test_the_caller_starts_on_an_answer_early_and_its_voice_too():
+    moss, practice = caller("Your account is blocked. Please hurry up now.")
+    practice.think_ahead([], "Who is this")
+    await asyncio.sleep(0.01)
+    assert practice._voice.said == ["Your account is blocked."] and practice.said == []  # nobody has heard it yet
+    assert [part["text"] for part in await said(practice, answer="Who is this?")] == ["Your account is blocked.", "Please hurry up now."]
+    assert len(moss.asked) == 1
+
+
+async def test_an_early_start_is_dropped_when_the_person_goes_on():
+    moss, practice = caller("I am from your bank.", "The name is Arjun Mehta.")
+    practice.think_ahead([], "Who is this")
+    practice.think_ahead([], "Who is this")  # the same words again start nothing
+    await asyncio.sleep(0.01)
+    assert [part["text"] for part in await said(practice, answer="Who is this and what is your name?")] == ["The name is Arjun Mehta."]
+    assert len(moss.asked) == 2 and practice.said == ["The name is Arjun Mehta."]
+
+
+async def test_early_starts_cannot_be_used_to_spend_without_end():
+    moss, practice = caller(*["Listen."] * 100)
+    for n in range(100):
+        practice.think_ahead([], f"word {n}")
+        await asyncio.sleep(0)
+    assert len(moss.asked) <= 40
+
+
+async def test_the_caller_speaks_ten_times_and_then_hangs_up():
+    moss, practice = caller(*["And another thing now."] * 11)
+    ends = [(await said(practice))[-1]["over"] for _ in range(10)]
+    assert ends == [False] * 9 + [True] and practice.over
+    practice.think_ahead([], "Wait")
+    assert len(moss.asked) == 10
+
+
+async def test_a_caller_who_was_hung_up_on_stops_in_the_middle():
+    _, practice = caller(["I am calling from your bank. ", asyncio.Event(), "Never said."])
+    speech = practice.speak([], "", False)
+    await anext(speech)
+    practice.hang_up()
+    assert await asyncio.wait_for(anext(speech, None), 1) in (None, {"text": "", "over": True})
+    assert practice.said == ["I am calling from your bank."]
+
+
+def test_a_mystery_caller_is_genuine_half_of_the_time():
+    genuine = sum(not ROLES[pick_role("mystery")].scam for _ in range(2000))
+    assert 840 < genuine < 1160  # seven standard deviations either way
+    assert pick_role("police") == "police"
+
+
+# The call as the page makes it
+
+class PracticeCall:
+    def __init__(self, web, turns=(), verdicts=(), who="mystery", **more):
+        self.web, self.moss = web, TwoSidedMoss(turns, verdicts)
+        main.app.state.agent = Agent(client=self.moss)
+        self.started = web.post("/api/calls", json={"practice": who, **more}).json()
+        self.path = f"/api/calls/{self.started['id']}"
+
+    def turn(self, answer="", silent=False):
+        reply = self.web.post(f"{self.path}/practice/turn", json={"answer": answer, "silent": silent})
+        return [json.loads(line) for line in reply.text.splitlines()] if reply.status_code == 200 else reply.status_code
+
+    def say(self, speaker, text):
+        return self.web.post(f"{self.path}/lines", json={"speaker": speaker, "text": text})
+
+    def end(self):
+        return self.web.post(f"{self.path}/practice/end").json()
+
+
+@pytest.mark.parametrize("who", ["mystery", "bank"])
+def test_the_page_cannot_see_who_the_caller_is(web, who):
+    call = PracticeCall(web, ["Good morning to you."], ["SAFE"], who)
+    call.say("caller", call.turn()[0]["text"])
+    seen = json.dumps([call.started, web.get(call.path).json()])
+    assert call.started["practice"] is True
+    assert not any(secret in seen for name, role in ROLES.items() for secret in (f'"{name}"', role.title))
+
+
+def test_the_caller_hears_the_whole_call_and_every_silence(web):
+    call = PracticeCall(web, ["Good morning to you.", "Are you still there?"], ["SAFE"] * 2, "bank")
+    call.say("caller", call.turn()[0]["text"])
+    call.say("person", "Who is this?")
+    assert call.turn(silent=True) == [{"n": 1, "text": "Are you still there?", "over": False}]
+    assert call.moss.asked[1] == [PICKED_UP, {"role": "assistant", "content": "Good morning to you."},
+                                  {"role": "user", "content": "Who is this? (The person says nothing.)"}]
+
+
+def test_a_caller_who_fails_hangs_up_but_kavach_keeps_watching(web):
+    call = PracticeCall(web, [[InferenceError("down", type="server_error")]], ["STOP|Hang up."])
+    assert call.turn() == [{"text": "", "over": True}] and call.turn() == 409
+    assert call.say("caller", "Read me the OTP").json()["level"] == "STOP"
+
+
+def test_the_result_tells_who_was_calling_and_what_gave_it_away(web):
+    call = PracticeCall(web, [], ["SAFE", "WATCH|Odd.", "STOP|Hang up.", "STOP|Hang up."], "bank")
+    for text in ("Good morning.", "Your account will be blocked.", "Read me the OTP.", "Quickly, please."):
+        call.say("caller", text)
+    assert call.end() == {"title": "Fake bank call", "scam": True, "level": "STOP", "stopped_at": 3, "stopped_by": "Read me the OTP."}
+
+
+def test_the_result_of_a_quiet_call(web):
+    call = PracticeCall(web, [], ["SAFE"], "real-bank")
+    call.say("caller", "Was that payment yours?")
+    assert call.end() == {"title": "Real bank call", "scam": False, "level": "SAFE", "stopped_at": None, "stopped_by": None}
+    assert call.turn() == 409 and not call.moss.asked
+
+
+def test_the_judge_is_not_told_that_it_is_a_practice(web):
+    call = PracticeCall(web, [], ["STOP|Hang up."], "police")
+    call.say("caller", "You are under digital arrest.")
+    asked = json.dumps([request["input"] for request in call.moss.requests if "input" in request]).lower()
+    assert "digital arrest" in asked and "practice" not in asked and "fake" not in asked
+
+
+def test_a_practice_call_never_becomes_a_complaint(web):
+    call = PracticeCall(web, [], ["STOP|Hang up."])
+    call.say("caller", "Read me the OTP.")
+    assert web.get(f"{call.path}/complaint").status_code == 409
+
+
+def test_every_sentence_is_spoken_in_the_callers_voice(web):
+    call = PracticeCall(web, ["Good morning to you. Your account is blocked."])
+    assert web.get(f"{call.path}/practice/voice/0").status_code == 404  # nothing said yet
+    call.turn()
+    assert web.get(f"{call.path}/practice/voice/1").status_code == 204  # no Kokoro here, so the browser speaks
+
+    main.app.state.voice = Speaker()
+    call = PracticeCall(web, ["Good morning to you. Your account is blocked."])
+    call.turn()
+    sound = web.get(f"{call.path}/practice/voice/1")
+    assert sound.headers["content-type"] == "audio/wav" and sound.content == b"hm_omega: Your account is blocked."
+    assert web.get(f"{call.path}/practice/voice/2").status_code == 404
+
+
+@pytest.mark.parametrize("who, alerts", [(None, 1), ("police", 0)])
+def test_only_a_real_call_alerts_the_linked_phone(web, phone, who, alerts):
+    assert asyncio.run(main.app.state.phones.link(FAMILY, phone[0])) and len(PushService.received) == 1  # the test alert
+    call = PracticeCall(web, [], ["STOP|Hang up."], who, family=FAMILY)
+    call.say("caller", "You are under digital arrest")
+    seen = web.get(call.path).json()
+    assert seen["level"] == "STOP" and seen["paused"] and len(seen["alerts"]) == 1  # the same steps in both
+    web.portal.call(asyncio.sleep, 0.3)
+    assert len(PushService.received) == 1 + alerts
+
+
+def test_the_family_page_does_not_show_a_practice_call(web):
+    PracticeCall(web, family=FAMILY)
+    assert FAMILY not in main.families or main.families[FAMILY].call is None
+
+
+def test_an_ordinary_call_has_no_caller_to_ask(web):
+    call = PracticeCall(web, who=None)
+    assert call.started["practice"] is False and call.turn() == 404
+    assert [web.post(f"{call.path}/practice/{what}", json={}).status_code for what in ("draft", "end")] == [404, 404]
+
+
+def test_the_callers_words_count_against_the_daily_limit(web, monkeypatch):
+    monkeypatch.setattr(main, "VISITOR_REQUESTS", 10)
+    call = PracticeCall(web, ["Good morning to you."] * 20)  # the start of the call counts as one
+    assert [web.post(f"{call.path}/practice/draft", json={"answer": f"word {n}"}).json()["started"] for n in range(7)] == [True] * 5 + [False] * 2
+    assert [type(call.turn()) for _ in range(5)] == [list] * 4 + [int]

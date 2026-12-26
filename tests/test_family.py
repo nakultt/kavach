@@ -1,35 +1,15 @@
 """The family link: one link for every call, and alerts that really reach a phone."""
 
 import asyncio
-import base64
 import json
-import os
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import http_ece
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from fastapi.testclient import TestClient
 
 from app import main
 from app.agent import Agent
 from app.family import Phones, is_push_address
-from standin import ScriptedMoss
-
-FAMILY = "A" * 22
-b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-
-@pytest.fixture
-def web(tmp_path, monkeypatch):
-    for name in ("MOSS_PROJECT_ID", "MOSS_PROJECT_KEY"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    main.calls.clear(), main.families.clear(), main.today.update(date="")
-    with TestClient(main.app) as client:
-        yield client
+from standin import FAMILY, PushService, ScriptedMoss
 
 
 class QuietAgent:
@@ -47,32 +27,6 @@ class QuietAgent:
     @staticmethod
     def start_early(*_):
         return True
-
-
-class PushService(BaseHTTPRequestHandler):
-    status, received = [201], []  # the last status is repeated
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["content-length"]))
-        self.received.append((self.headers, body))
-        self.send_response(self.status.pop(0) if len(self.status) > 1 else self.status[0])
-        self.send_header("location", "http://127.0.0.1:9/inside")
-        self.end_headers()
-
-    def log_message(self, *_):
-        pass
-
-
-@pytest.fixture
-def phone():
-    """A stand-in push service and a phone that can decrypt what it is sent."""
-    PushService.status, PushService.received = [201], []
-    server = HTTPServer(("127.0.0.1", 0), PushService)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    key, secret = ec.generate_private_key(ec.SECP256R1()), os.urandom(16)
-    point = key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-    yield {"endpoint": f"http://127.0.0.1:{server.server_port}/push", "keys": {"p256dh": b64(point), "auth": b64(secret)}}, key, secret
-    server.shutdown()
 
 
 @pytest.fixture(autouse=True)

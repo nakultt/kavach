@@ -11,18 +11,17 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.voice import ENGLISH, FILES, HINDI, Voice  # noqa: E402
+from app.voice import CALLER, ENGLISH, FILES, HINDI, Voice  # noqa: E402
 
 OUT = ROOT / "static" / "voice"
-# Indian voices for the people on the sample calls. Only this script needs them.
+# More Indian voices for the people on the sample calls. Only this script needs them.
 CAST = {
-    "voices/hm_omega.bin": "b02d9222d9ed00ce26b302173a862c2c93f96cc40b5c422b8d14910b9ff34137",
     "voices/hm_psi.bin": "644daf88ba8aeb7bd08950bbdcd4453bb280864e49dc4df93fabc6be32e03f37",
     "voices/hf_beta.bin": "cd83ae0bb9b2e4e4fb92b4973bd8d1822ca0036d3c498bf4fc89aa8e33917cc7",
 }
 SPEAKERS = {
-    "digital-arrest": {"caller": "hm_omega", "person": "hf_beta"},
-    "kyc-remote": {"caller": "hm_omega", "person": "hm_psi"},
+    "digital-arrest": {"caller": CALLER, "person": "hf_beta"},
+    "kyc-remote": {"caller": CALLER, "person": "hm_psi"},
     "real-bank": {"caller": "hf_beta", "person": "hm_psi"},
 }
 

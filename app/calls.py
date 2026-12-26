@@ -38,6 +38,8 @@ class Call:
     listeners: set = field(default_factory=set)  # open pages of the person on the call
     family: object = None  # the family.Family this call belongs to
     on_alert: Callable[[str], int] | None = None  # sends an alert, returns how many screens and phones it is meant for
+    stopped_at: int | None = None  # the line, counted from 1, that made this call a scam
+    practice: object = None  # the practice.Practice with the AI caller, if this is a practice call
 
     def publish(self, event: str, /, **data) -> None:
         queues = set(self.listeners)
@@ -50,11 +52,13 @@ class Call:
         """The level only goes up. A caller cannot talk it back down."""
         if LEVELS.index(level) > LEVELS.index(self.level):
             self.level = level
+            if level == "STOP":
+                self.stopped_at = len(self.lines)
             self.publish("level", level=level)
 
     def snapshot(self) -> dict:
         keys = ("id", "level", "paused", "lines", "evidence", "alerts", "questions", "advice", "scam", "offline")
-        return {k: getattr(self, k) for k in keys}
+        return {**{k: getattr(self, k) for k in keys}, "practice": bool(self.practice)}
 
 
 def words(text: str) -> list[str]:

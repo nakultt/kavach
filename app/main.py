@@ -21,7 +21,8 @@ from .agent import MODEL, Agent, is_hindi_in_english
 from .calls import Call, complaint
 from .family import ID, Family, Phones, is_push_address
 from .knowledge import stay_current
-from .voice import Voice
+from .practice import ROLES, Practice
+from .voice import CALLER, Voice
 
 log = logging.getLogger("kavach")
 ROOT = Path(__file__).parent.parent
@@ -35,6 +36,7 @@ MOST_LINES = 2000  # lines of one call that are kept at all
 SPARE = 0.4  # early starts are only a head start, so they leave this share of the limits for the lines themselves
 PROXIES = int(os.environ.get("KAVACH_PROXIES", "1"))  # how many of the host's proxies add to X-Forwarded-For
 USED_UP = "The demo has used its Moss credits for today."
+LIVE = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}  # ask the host's proxies to pass everything on at once
 
 calls: dict[str, Call] = {}
 families: dict[str, Family] = {}
@@ -52,6 +54,8 @@ def forget_old_calls() -> None:
     for old in [c for c in calls.values() if time.time() - c.started >= CALL_AGE]:
         del calls[old.id]
         Agent.drop_draft(old)
+        if old.practice:
+            old.practice.hang_up()
         if old.family and old.family.call is old:
             old.family.call = None
             old.family.publish("waiting")
@@ -100,6 +104,12 @@ async def safe_headers(request: Request, call_next):
 
 class NewCall(BaseModel):
     family: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{22}$")
+    practice: Literal["mystery", "police", "bank", "real-bank"] | None = None  # who the AI caller should be
+
+
+class Answer(BaseModel):
+    answer: str = Field(default="", max_length=2000)  # what the person said since the caller last spoke
+    silent: bool = False  # they said nothing
 
 
 class Line(BaseModel):
@@ -191,7 +201,7 @@ def events(queue: asyncio.Queue, listeners: set, first: dict, is_open, on_close=
             on_close()
 
     return StreamingResponse(
-        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        stream(), media_type="text/event-stream", headers=LIVE
     )
 
 
@@ -204,7 +214,9 @@ async def start_call(request: Request, new: NewCall | None = None):
     in_background(app.state.agent.warm_up())  # an idle connection made some first lines twice as slow
     call = Call()
     calls[call.id] = call
-    if new and new.family:
+    if new and new.practice:
+        call.practice = Practice(new.practice, app.state.agent.client, app.state.voice)
+    elif new and new.family:  # never for a practice call: a made-up scam must not frighten a real family
         call.family = find_family(new.family)
         call.family.call = call
         call.on_alert = alert_family(call)
@@ -266,7 +278,61 @@ async def say_advice(call_id: str, n: int):
 
 @app.get("/api/calls/{call_id}/complaint", response_class=PlainTextResponse)
 async def read_complaint(call_id: str):
-    return complaint(find(call_id))
+    call = find(call_id)
+    if call.practice:
+        raise HTTPException(409, "This was a practice call, so there is nothing to report.")
+    return complaint(call)
+
+
+def find_practice(call_id: str) -> Call:
+    call = find(call_id)
+    if not call.practice:
+        raise HTTPException(404, "This is not a practice call.")
+    return call
+
+
+@app.post("/api/calls/{call_id}/practice/draft", status_code=202)
+async def answer_so_far(call_id: str, said: Answer, request: Request):
+    """The person may have finished. The AI caller starts on its answer, so that it is ready if they have."""
+    call = find_practice(call_id)
+    return {"started": allowed(request, spare=SPARE) and call.practice.think_ahead(call.lines, said.answer)}
+
+
+@app.post("/api/calls/{call_id}/practice/turn")
+async def next_turn(call_id: str, said: Answer, request: Request):
+    """What the AI caller says next, one sentence on each line, as they are written. The page plays each sentence
+    and then sends it to /lines, like a line of any other call."""
+    call = find_practice(call_id)
+    if call.practice.over:
+        raise HTTPException(409, "The caller has hung up.")
+    if not allowed(request):
+        raise HTTPException(429, USED_UP)
+
+    async def sentences():
+        async for sentence in call.practice.speak(call.lines, said.answer, said.silent):
+            yield json.dumps(sentence) + "\n"
+
+    return StreamingResponse(sentences(), media_type="application/x-ndjson", headers=LIVE)
+
+
+@app.get("/api/calls/{call_id}/practice/voice/{n}")
+async def say_sentence(call_id: str, n: int):
+    """Sentence n of the AI caller as sound. An empty answer means that the browser's voice should say it."""
+    said = find_practice(call_id).practice.said
+    if not 0 <= n < len(said):
+        raise HTTPException(404, "The caller has not said this.")
+    sound = await app.state.voice.say(said[n], voice=CALLER)
+    return Response(sound, media_type="audio/wav") if sound else Response(status_code=204)
+
+
+@app.post("/api/calls/{call_id}/practice/end")
+async def end_practice(call_id: str):
+    """Somebody has hung up. Now the page may know who was calling."""
+    call = find_practice(call_id)
+    call.practice.hang_up()
+    role = ROLES[call.practice.role]
+    return {"title": role.title, "scam": role.scam, "level": call.level, "stopped_at": call.stopped_at,
+            "stopped_by": call.lines[call.stopped_at - 1]["text"] if call.stopped_at else None}
 
 
 @app.get("/api/calls/{call_id}/events")

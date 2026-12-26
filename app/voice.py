@@ -21,10 +21,12 @@ log = logging.getLogger("kavach")
 SOURCE = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/"
 MODEL = "onnx/model_quantized.onnx"
 ENGLISH, HINDI = "af_heart", "hf_alpha"
+CALLER = "hm_omega"  # the AI caller of every practice call, genuine or not, so that the voice gives nothing away
 FILES = {  # fixed versions, so that a changed file is never run
     MODEL: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
     f"voices/{ENGLISH}.bin": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
     f"voices/{HINDI}.bin": "040be6a4425411cc01fda5fd06693c76bfa78572632852bc8cda9c99232ffb56",
+    f"voices/{CALLER}.bin": "b02d9222d9ed00ce26b302173a862c2c93f96cc40b5c422b8d14910b9ff34137",
 }
 KEEP = 64  # finished sentences kept in memory
 _DEVANAGARI = re.compile(r"[\u0900-\u097f]")
@@ -110,9 +112,10 @@ class Voice:
     def make(self, text: str, voice: str, language: str) -> bytes:
         return to_wav(*self.engine.create(spoken(text), voice=voice, lang=language))
 
-    async def say(self, text: str, hindi_in_english: bool = False) -> bytes | None:
-        """The sentence as a WAV file, or None if the browser's voice should say it."""
-        chosen = pick(text, hindi_in_english)
+    async def say(self, text: str, hindi_in_english: bool = False, voice: str | None = None) -> bytes | None:
+        """The sentence as a WAV file, or None if the browser's voice should say it.
+        Kavach speaks unless another `voice` is named. The others are Indian voices, which sound best as British English."""
+        chosen = (voice, "en-gb") if voice else pick(text, hindi_in_english)
         if not self.engine or not chosen:
             return None
         key = (text, *chosen)

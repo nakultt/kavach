@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.voice import ENGLISH, HINDI, Voice, pick, spoken
+from app.voice import CALLER, ENGLISH, FILES, HINDI, Voice, pick, spoken
 
 ROOT = Path(__file__).parent.parent
 CLIPS = ROOT / "static" / "voice"
@@ -65,6 +65,14 @@ async def test_a_sentence_becomes_a_clean_wav_and_is_made_once(tmp_path):
         assert file.getframerate() == 24000 and file.getnframes() == 2400
         assert np.frombuffer(file.readframes(1), "<i2")[0] == 32767  # too loud is made softer, not cut into noise
     assert first == second and len(voice.engine.said) == 1
+
+
+async def test_the_ai_caller_does_not_sound_like_kavach(tmp_path):
+    voice = voice_with(tmp_path)
+    await voice.say("Hello.", voice=CALLER)
+    await voice.say("Hello.")
+    assert [who for _, who, _ in voice.engine.said] == ["hm_omega", "af_heart"]
+    assert f"voices/{CALLER}.bin" in FILES  # so that the server fetches it
 
 
 async def test_without_kokoro_the_browser_speaks(tmp_path):
