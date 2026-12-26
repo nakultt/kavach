@@ -24,7 +24,6 @@ const TARGET = 100; // ms to the first token, our own target; the hackathon asks
 const SETTLE = 350, ANSWER_PAUSE = 650; // ms without new words before the AI caller starts on a reply, and ms more before it says it
 const SILENCE = 15000; // ms before the AI caller asks whether anybody is there
 const ENDINGS = { hangup: 'You hung up.', over: 'The caller hung up.', silence: 'Nobody answered, so the caller hung up.', failed: 'The AI caller stopped answering.' };
-const HEARD = .8; // share of a sample line after which Kavach starts checking it, as it does with live speech
 const MIC_ERRORS = {
   'not-allowed': 'Allow the microphone in your browser to use your own voice.',
   'service-not-allowed': 'This browser does not allow speech recognition. Use Chrome or Edge.',
@@ -260,15 +259,11 @@ const report = e => { $('status-text').textContent = e.message; };
 
 const pressed = button => [...$('pick').children].forEach(b => b.setAttribute('aria-pressed', b === button));
 
-// Shows a line word by word while it is said. Kavach starts on it just before it ends, as it does with live speech.
+// Shows a line word by word while it is said.
 // say(onProgress): makes the sound. Resolves to false if there is none, and then the words come at the speed of speech.
 async function perform(speaker, text, say, going) {
-  const words = text.split(' '); let early = words.length < 5;
-  const heard = share => {
-    if (!going()) return;
-    nowSaying(speaker, words.slice(0, Math.max(1, Math.ceil(share * words.length))).join(' '));
-    if (!early && share >= HEARD) { early = true; startEarly(speaker, words.slice(0, Math.round(words.length * HEARD)).join(' ')); }
-  };
+  const words = text.split(' ');
+  const heard = share => { if (going()) nowSaying(speaker, words.slice(0, Math.max(1, Math.ceil(share * words.length))).join(' ')); };
   heard(0);
   if ($('sound').checked && await say(heard)) return;
   const length = 700 + text.length * 30, start = performance.now();

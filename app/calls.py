@@ -32,6 +32,7 @@ class Call:
     draft: tuple | None = None  # a verdict started before its line was finished
     offline: str | None = None  # why Moss cannot check this call at the moment
     voice_items: list = field(default_factory=list)
+    loaded: str = ""  # what the next line starts with, if it has been loaded into Moss's cache
     action_items: list = field(default_factory=list)
     voice_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     action_lock: asyncio.Lock = field(default_factory=asyncio.Lock)

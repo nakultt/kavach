@@ -32,10 +32,11 @@ def percentile(values, p):
     return ordered[max(0, -(-len(ordered) * p // 100) - 1)] if ordered else None
 
 
-async def play(agent, case, gate, unlabelled):
+async def play(agent, case, gate, unlabelled, pause):
     async with gate:
         call, stop_at = Call(), None
         for n, (speaker, text) in enumerate(case["lines"], 1):
+            await asyncio.sleep(pause)  # nobody answers at once, and Kavach uses the time to read ahead
             verdict = await agent.hear(call, "unknown" if unlabelled else speaker, text)
             if verdict.get("offline"):
                 raise RuntimeError("Moss request failed; see the log above")
@@ -59,6 +60,7 @@ async def main():
     parser.add_argument("--parallel", type=int, default=1)
     parser.add_argument("--set", default="eval", choices=["eval", "holdout", "unseen"])
     parser.add_argument("--unlabelled", action="store_true")
+    parser.add_argument("--pause", type=float, default=0.4, help="seconds between two lines")
     parser.add_argument("--only", help="comma-separated call ids")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -71,7 +73,7 @@ async def main():
         cases = [c for c in cases if c["id"] in args.only.split(",")]
     cases *= args.trials
     gate = asyncio.Semaphore(args.parallel)
-    rows = await asyncio.gather(*(play(agent, c, gate, args.unlabelled) for c in cases))
+    rows = await asyncio.gather(*(play(agent, c, gate, args.unlabelled, args.pause) for c in cases))
 
     for r in rows:
         if args.verbose or not (r["ok"] and r["acted"] and r["named_right"]):
@@ -95,7 +97,7 @@ async def main():
         "genuine_calls_not_stopped": f"{sum(r['ok'] for r in fine)}/{len(fine)}",
         "genuine_calls_no_action": f"{sum(r['acted'] for r in fine)}/{len(fine)}",
         **{f"{k}_p50_p95": [percentile(column(k), 50), percentile(column(k), 95)] for k in ("ttft_ms", "useful_ms", "total_ms")},
-        "ttft_under_200ms": f"{sum(t < 200 for t in column('ttft_ms'))}/{len(column('ttft_ms'))}",
+        **{f"ttft_under_{limit}ms": f"{sum(t < limit for t in column('ttft_ms'))}/{len(column('ttft_ms'))}" for limit in (100, 200)},
         # Moss caches in blocks of 64 tokens. Lines with more than one block to read take about 25 ms longer.
         "lines_over_one_block": f"{sum(t.get('input_tokens', 0) - t.get('cached_tokens', 0) > 64 for t in agent.timings)}/{len(agent.timings)}",
         "cost_usd": round(cost, 4),

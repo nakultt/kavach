@@ -7,7 +7,7 @@ from moss import MossInference
 from moss.inference import InferenceError, Response, ResponseFunctionToolCall, ResponseUsage
 from standin import ScriptedMoss
 
-from app.agent import Agent
+from app.agent import REMINDERS, Agent, reminder
 from app.calls import Call
 from app.knowledge import INDEX, Playbooks
 
@@ -22,7 +22,7 @@ async def play(moss, *lines):
 async def test_an_ordinary_line_costs_one_request():
     moss = ScriptedMoss(["SA", "FE"])
     call = await play(moss, "Your parcel is here")
-    assert len(moss.requests) == 1 and call.level == "SAFE"
+    assert len(voice_requests(moss)) == 1 and not moss.tool_requests and call.level == "SAFE"
 
 
 async def test_a_scam_line_must_lead_to_a_tool_call():
@@ -36,7 +36,7 @@ async def test_a_scam_line_must_lead_to_a_tool_call():
 async def test_the_tool_request_waits_for_the_first_word():
     moss = ScriptedMoss(["WATCH|", "Odd."])
     await play(moss, "I am from the police")
-    assert ["stream" in r for r in moss.requests] == [True, False]
+    assert ["stream" in r for r in moss.requests if r.get("stream") or "tools" in r] == [True, False]
 
 
 async def test_an_odd_start_does_not_keep_an_ordinary_call_busy():
@@ -98,6 +98,92 @@ async def test_the_connection_outlives_a_pause_in_the_call():
         assert client._pool()._transport._pool._keepalive_expiry == 45
 
 
+# Reading ahead between two lines
+
+def voice_requests(moss):
+    return [r for r in moss.requests if r.get("stream")]
+
+
+def read_ahead(moss):
+    return [r for r in moss.requests if not r.get("stream") and "tools" not in r]
+
+
+@pytest.mark.parametrize("size", range(3456, 3456 + 64))
+def test_a_reminder_fills_the_cache_block_and_goes_just_past_its_end(size):
+    text = reminder(size)
+    tokens = 4 + sum(count for rule, count in REMINDERS.items() if rule in text) if text else 0
+    assert size % 64 == 0 and not text or 1 <= (size + tokens) % 64 <= 9
+
+
+async def test_the_next_line_continues_what_was_loaded_during_the_pause():
+    moss = ScriptedMoss(["SAFE"], ["SAFE"])
+    call, agent = Call(), Agent(client=moss)
+    await agent.hear(call, "caller", "Good morning")
+    await asyncio.sleep(0.01)
+    [ahead] = read_ahead(moss)
+    assert ahead["input"][:2] == [{"role": "user", "content": "CALLER: Good morning"}, {"role": "assistant", "content": "SAFE"}]
+    loaded = ahead["input"][2]["content"]
+    assert loaded.startswith("[REMINDER ") and ahead["max_output_tokens"] == 1
+    await agent.hear(call, "person", "Who is this?")
+    assert voice_requests(moss)[1]["input"] == [*ahead["input"][:2], {"role": "user", "content": loaded + "PERSON: Who is this?"}]
+
+
+class SlowToLoad(ScriptedMoss):
+    async def create(self, **request):
+        if not request.get("stream") and "tools" not in request:
+            await asyncio.sleep(0.02)
+        return await super().create(**request)
+
+
+async def test_a_line_that_comes_at_once_does_not_wait_for_it():
+    moss = SlowToLoad(["SAFE"], ["SAFE"])
+    await play(moss, "Good morning", "Who is this?")
+    assert voice_requests(moss)[1]["input"][-1]["content"] == "CALLER: Who is this?"
+
+
+async def test_nothing_is_loaded_when_moss_searches_the_playbooks():
+    moss = ScriptedMoss(["SAFE"])
+    await Agent(client=moss, playbooks=Playbooks(limit=100)).hear(Call(), "caller", "Good morning")
+    await asyncio.sleep(0.01)
+    assert not read_ahead(moss)  # the text that is found changes the prompt every time
+
+
+async def test_what_was_loaded_for_one_line_is_not_used_for_a_later_one():
+    moss = SlowToLoad(["SAFE"], ["SAFE"], ["SAFE"])
+    call, agent = Call(), Agent(client=moss)
+    await agent.hear(call, "caller", "One")
+    await agent.hear(call, "caller", "Two")  # before the first load has finished
+    await asyncio.sleep(0.05)
+    await agent.hear(call, "caller", "Three")
+    last = voice_requests(moss)[2]["input"]
+    assert last[2]["content"] == "CALLER: Two" and last[4]["content"] == read_ahead(moss)[-1]["input"][4]["content"] + "CALLER: Three"
+
+
+async def test_a_failed_load_does_no_harm():
+    class NoLoading(ScriptedMoss):
+        async def create(self, **request):
+            if not request.get("stream"):
+                raise InferenceError("busy", type="rate_limit_error")
+            return await super().create(**request)
+
+    moss = NoLoading(["SAFE"], ["SAFE"])
+    call, agent = Call(), Agent(client=moss)
+    await agent.hear(call, "caller", "Good morning")
+    await asyncio.sleep(0.01)
+    verdict = await agent.hear(call, "caller", "Who is this?")
+    assert "offline" not in verdict and voice_requests(moss)[1]["input"][-1]["content"] == "CALLER: Who is this?"
+
+
+async def test_the_reminder_stays_between_kavach_and_moss():
+    moss = ScriptedMoss(["SAFE"], ["STOP|Hang up."])
+    call, agent = Call(), Agent(client=moss)
+    await agent.hear(call, "caller", "Good morning")
+    await asyncio.sleep(0.01)
+    await agent.hear(call, "caller", "Read me the OTP")
+    assert "[REMINDER" in voice_requests(moss)[1]["input"][-1]["content"]
+    assert "[REMINDER" not in str(call.snapshot()) and "[REMINDER" not in str(moss.tool_requests[0]["input"])
+
+
 # Starting before the line is finished
 
 async def test_an_early_start_is_used_when_the_line_ends_up_the_same():
@@ -107,7 +193,8 @@ async def test_an_early_start_is_used_when_the_line_ends_up_the_same():
     await asyncio.sleep(0.01)
     verdict = await agent.hear(call, "caller", "Share your screen, with me.")
     assert verdict["early"] and verdict["level"] == "STOP" and call.draft is None
-    assert len([r for r in moss.requests if r.get("stream")]) == 1
+    assert len(voice_requests(moss)) == 1
+    assert call.voice_items[0] == voice_requests(moss)[0]["input"][-1]  # the history is what Moss has in its cache
 
 
 @pytest.mark.parametrize("speaker, text", [("caller", "please share your screen with your son"), ("person", "please share your screen")])

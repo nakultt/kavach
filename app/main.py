@@ -409,7 +409,7 @@ async def latency():
     values = sorted(t["ttft_ms"] for t in timings if t["ttft_ms"] is not None)
     pick = lambda p: values[max(0, -(-len(values) * p // 100) - 1)] if values else None
     return {"model": MODEL, "requests": len(values), "p50_ms": pick(50), "p95_ms": pick(95),
-            "under_200ms": sum(v < 200 for v in values)}
+            "under_100ms": sum(v < 100 for v in values), "under_200ms": sum(v < 200 for v in values)}
 
 
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
