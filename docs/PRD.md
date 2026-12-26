@@ -1,6 +1,6 @@
 # Kavach: a guardian that steps into scam calls
 
-**Track:** Voice AI. **Built with:** Moss Inference (`moss/fastlane-1`), a Moss index, FastAPI, Kokoro, browser speech recognition.
+**Track:** Voice AI. **Built with:** Moss Inference (`moss/fastlane-1`), a Moss index, FastAPI, Kokoro, browser speech recognition. **Try it:** https://kavach-guardian.embarko.app
 
 ## 1. Problem
 
@@ -116,6 +116,14 @@ For comparison, the smallest possible request to the model took 69 ms from the s
 | Same, an hour later, newest version | 96 ms | 114 ms | 107 of 125 lines | 125 of 125 |
 | Three live calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
 
+**On the public demo** (https://kavach-guardian.embarko.app, hosted on Embarko), measured on the host on 26 Dec 2026, one call at a time.
+
+| | Median | p95 | Slowest | Under 100 ms | Under 200 ms |
+| --- | --- | --- | --- | --- | --- |
+| First token, the three sample calls, twice | 111 ms | 127 ms | 134 ms | 0 of 42 lines | 42 of 42 |
+
+The demo misses our own target of 100 ms. Its host is small (256 MB of memory), so Kokoro is off there: the ready-made warning clips still play, and the browser's voice speaks the rest.
+
 **A spoken answer takes longer than a first token.** The AI caller starts to speak 0.52 to 0.55 seconds after the person's last word (nine turns, laptop, scripted speech recogniser). Before a change on 26 Dec it was 1.0 to 2.1 seconds. Half a second is the shortest wait that Kavach allows, in case the person goes on. After an answer that sounds unfinished it waits longer, 1.4 seconds in one turn. The reply begins with a word whose sound was made in advance, and the rest of the sentence is made while that word is heard.
 
 The app shows two more numbers live: the wait after a line ends, and the time from the last spoken word to advice on screen, speech recognition included. The second has not been measured with a real microphone yet.
@@ -162,8 +170,9 @@ The limit of this evidence: we wrote all of these calls, also the ones based on 
 
 | By | Work |
 | --- | --- |
+| 26 Dec, done | Public demo online, speed measured there |
 | 28 Dec | Submit this PRD and the architecture, then act on the feedback |
-| 5 Jan | Public demo online, speed measured there, family alert tested on real phones |
+| 5 Jan | Family alert tested on real phones |
 | 11 Jan | Live listening timed with a real microphone in English |
 | 16 Jan | Two-minute video, final benchmark, test on real scam recordings if we can get them |
 | 18 Jan | Submit, one day before the 19 January deadline |
