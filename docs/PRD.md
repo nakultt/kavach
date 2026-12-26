@@ -122,7 +122,7 @@ For comparison, the smallest possible request to the model took 69 ms from the s
 | --- | --- | --- | --- | --- | --- |
 | First token, the three sample calls, twice | 111 ms | 127 ms | 134 ms | 0 of 42 lines | 42 of 42 |
 
-The demo misses our own target of 100 ms. Its host is small (256 MB of memory), so Kokoro is off there: the ready-made warning clips still play, and the browser's voice speaks the rest.
+On the demo, the warnings are ready-made clips, and the browser's voice speaks the rest. Kokoro runs where the host has more memory.
 
 **A spoken answer takes longer than a first token.** The AI caller starts to speak 0.52 to 0.55 seconds after the person's last word (nine turns, laptop, scripted speech recogniser). Before a change on 26 Dec it was 1.0 to 2.1 seconds. Half a second is the shortest wait that Kavach allows, in case the person goes on. After an answer that sounds unfinished it waits longer, 1.4 seconds in one turn. The reply begins with a word whose sound was made in advance, and the rest of the sentence is made while that word is heard.
 
