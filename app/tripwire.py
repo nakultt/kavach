@@ -3,6 +3,8 @@ and they are the only protection left when Moss cannot be used."""
 
 import re
 
+from .calls import WORD
+
 _CODE = r"(?:\b(?:otp|pin|cvv|password)\b|ओटीपी|पिन|सीवीवी|पासवर्ड)"
 _RULES = [
     ("arrest threat", r"digital(?:ly)? arrest|arrest warrant|डिजिटल अरेस्ट|वारंट|गिरफ़?्तार"),
@@ -22,7 +24,11 @@ _ERRAND = re.compile(r"\b(?:ride|trip|cab|delivery|parcel|gate) (?:otp|pin|code)
 
 def find(text: str) -> dict[str, str]:
     """Each warning sign in the text, with the words that gave it away."""
-    said = {name: match[0] for name, rule in _RULES if (match := rule.search(text))}
+    said = {}
+    for name, rule in _RULES:
+        if match := rule.search(text):
+            rest = WORD.match(text, match.end())  # a rule may stop in the middle of a word
+            said[name] = match[0] + (rest[0] if rest else "")
     return {name: said[name] for name in check(text)}
 
 
