@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Kavach: family view</title>
-<link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="family" data-level="READY">
-<header><span class="name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg>Kavach <span lang="hi">कवच</span></span></header>
+<header><span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg>Kavach</span></header>
 <main>
-  <div class="status" role="status"><h1 id="title">You are the family contact</h1><p class="kind" id="kind" hidden></p><p id="message">Connecting…</p><p id="lost" hidden>Connection lost. Reconnecting…</p></div>
+  <div class="status" role="status"><p class="state"><i></i>Family view</p><h1 id="title">You are the family contact</h1><p class="kind" id="kind" hidden></p><p id="message">Connecting…</p><p class="lost" id="lost" hidden>Connection lost. Reconnecting…</p></div>
   <button class="main" id="release" hidden>I have spoken to them</button>
   <section class="card" id="live" hidden><h3>What is being said</h3><ol class="lines" id="lines" aria-live="polite"></ol></section>
   <section class="card"><button id="alerts" hidden></button><p class="quiet" id="alerts-note"></p></section>

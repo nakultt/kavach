@@ -10,8 +10,8 @@ const TICK = 20;
 const Engine = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canListen = () => Boolean(Engine());
 
-// Calls mark() with the time whenever the microphone hears a voice. Returns a function that stops it.
-async function watchVoice(mark) {
+// Calls mark() with the time whenever the microphone hears a voice, and show() with its loudness all the time. Returns a function that stops it.
+async function watchVoice(mark, show) {
   const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
   const audio = new AudioContext();
   const node = audio.createAnalyser();
@@ -23,6 +23,7 @@ async function watchVoice(mark) {
     const level = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length);
     floor += (level - floor) * (level < floor ? 0.2 : 0.002); // follows the room's background noise
     if (level > floor * 3 + 0.004) mark(performance.now());
+    show(level);
   }, TICK);
   return () => { clearInterval(tick); mic.getTracks().forEach(t => t.stop()); audio.close(); };
 }
@@ -31,8 +32,9 @@ async function watchVoice(mark) {
 // onDraft(text): the line so far, so that the check can start while it is still being spoken.
 // onLine(text, lastVoice): lastVoice is when the microphone last heard a voice, or null if that is not known.
 // onWords(text): the words so far that have not been sent, each time some come in.
+// onLevel(level): how loud the microphone is, about 0 to 0.3.
 // onStop(reason): reason is empty when stop() was called, else the browser's error code.
-export function listen({ lang, settle = SETTLE, onDraft, onLine, onWords = () => {}, onStop }) {
+export function listen({ lang, settle = SETTLE, onDraft, onLine, onWords = () => {}, onLevel = () => {}, onStop }) {
   let wanted = true, muted = false, engine, timer, drafting, started, failures = 0;
   // Every word of this session in order, how many were sent, and since when the first unsent one waits.
   // One count over all results, because the browser moves words from one result to the next while it listens.
@@ -91,7 +93,7 @@ export function listen({ lang, settle = SETTLE, onDraft, onLine, onWords = () =>
     wanted = false; hush(); engine?.abort(); stopWatching(); onStop(reason);
   }
 
-  watchVoice(t => { lastVoice = t; }).then(end => { if (wanted) stopWatching = end; else end(); }, () => {});
+  watchVoice(t => { lastVoice = t; }, onLevel).then(end => { if (wanted) stopWatching = end; else end(); }, () => {});
   begin();
   return {
     stop: () => { flush(); stop(); },

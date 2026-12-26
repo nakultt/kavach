@@ -64,7 +64,7 @@ before(async () => {
     server.once('exit', () => fail(new Error(`The test server did not start with ${PYTHON}. Set PYTHON to the Python that has Kavach's packages.`)));
   });
   profile = mkdtempSync(join(tmpdir(), 'kavach-page-'));
-  browser = spawn(BROWSER, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  browser = spawn(BROWSER, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1536,860', '--no-first-run', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const port = await new Promise((ready, fail) => {
     browser.stderr.on('data', text => { const found = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text); if (found) ready(found[1]); });
     browser.once('exit', () => fail(new Error(`${BROWSER} did not start.`)));
@@ -156,4 +156,59 @@ test('a very long answer does not end the call', options, async () => {
   await js("engines.at(-1).hear('I have a long story. '.repeat(120))");
   await until("[...document.querySelectorAll('#lines li')].filter(line => line.textContent.includes('Is this the account holder?')).length === 2");
   assert.equal(await hidden('hang-up'), false, 'the call is still on');
+});
+
+test('the page opens with the live call, and the sample calls are on the side', options, async () => {
+  assert.equal(await js('return document.body.dataset.view'), 'start');
+  assert.equal(await js("return document.querySelector('.nav [aria-current=true]').id"), 'practice');
+  assert.equal(await js("return document.querySelectorAll('.nav .pick button').length"), 3);
+  await js("document.querySelector('#practise [value=yes]').click()"); await until("document.body.dataset.view === 'call'"); // one click
+  assert.deepEqual(await js('return started.map(call => call.practice)'), ['mystery']);
+});
+
+test('the start screen says why a call could not start', options, async () => {
+  await js(`const real = window.fetch;
+    window.fetch = (path, request) => path === '/api/calls' ? Promise.resolve(Response.json({ detail: 'No more calls today.' }, { status: 429 })) : real(path, request)`);
+  await practise('bank'); await until("document.getElementById('start-note').textContent === 'No more calls today.'");
+  assert.equal(await js('return document.body.dataset.view'), 'start');
+  assert.equal(await js("return document.getElementById('start').disabled"), false);
+});
+
+test('going back to the live call ends a sample call', options, async () => {
+  const lines = () => js("return document.querySelectorAll('#lines li').length");
+  await js("document.querySelector('.pick button').click()"); await until("document.querySelectorAll('#lines li').length > 1");
+  await js("document.getElementById('practice').click()");
+  assert.equal(await js('return document.body.dataset.view'), 'start');
+  const before = await lines(); await sleep(800);
+  assert.equal(await lines(), before);
+});
+
+test('playing the scammer starts with an empty call', options, async () => {
+  await practise('bank'); await myTurn(); await js("document.getElementById('play').click()");
+  assert.equal(await js("return document.getElementById('lines').children.length"), 0);
+  assert.equal(await hidden('say'), false);
+  await type('Read me the OTP now.'); await until("document.body.dataset.level === 'STOP'");
+  assert.deepEqual(await js('return started.map(call => call.practice ?? null)'), ['bank', null]);
+});
+
+test('every line shows how fast Moss began to answer', options, async () => {
+  await practise('bank'); await myTurn();
+  await until("/^\\d+ ms$/.test(document.querySelector('#lines li .ms')?.textContent)");
+});
+
+test('listening to a real call is stopped from the top of the call', options, async () => {
+  await js("document.getElementById('mic').click(); document.querySelector('#consent [value=yes]').click()"); await until('engines.at(-1)?.on');
+  assert.equal(await hidden('hang-up'), false);
+  assert.equal(await says('hang-up-label'), 'Stop listening');
+  await js("document.getElementById('hang-up').click()"); await until('!engines.at(-1).on');
+  assert.equal(await hidden('hang-up'), true);
+});
+
+test('the choice to hang up is on the screen and not covered', options, async () => {
+  await practise('bank'); await myTurn(); await type('SAY Read me the OTP now.'); await until("!document.getElementById('choice').hidden");
+  await sleep(300);
+  for (const id of ['hang-up-now', 'keep-talking', 'hang-up']) assert.equal(await js(`
+    const button = document.getElementById('${id}'), { left, top, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2)) && top + height <= innerHeight`), true, id);
+  assert.equal(await js("return document.querySelector('.status').scrollHeight <= document.querySelector('.status').clientHeight"), true, 'nothing hangs out of the card');
 });

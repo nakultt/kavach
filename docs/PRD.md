@@ -34,7 +34,7 @@ After every line of the call, Kavach decides SAFE, WATCH or STOP, and then acts.
 
 **Live listening.** After the person agrees on a consent screen, the browser turns the call into text. Kavach keeps listening through silences and stops hearing while it speaks. One microphone hears both people, so the model works out who is talking. The page and live listening are in English.
 
-**Practice call.** Anyone can try Kavach without a real scammer: an AI caller talks with them on the page, by voice, as fake police, a fake bank or a real bank. A surprise caller is genuine half of the time. Kavach watches as on any other call and cuts in when it turns into a scam. At the end the page says who the caller was, and whether Kavach was right. Nobody is alerted from a practice call.
+**Live call.** Anyone can try Kavach without a real scammer: an AI caller talks with them on the page, by voice, as fake police, a fake bank or a real bank. A surprise caller is genuine half of the time. Kavach watches as on any other call and cuts in when it turns into a scam. At the end the page says who the caller was, and whether Kavach was right. Nobody is alerted from a practice call.
 
 **Kavach's voice.** Kokoro, a small open voice model, runs inside the server. The opening warning for each scam is a ready-made clip, so it starts at once while Kokoro prepares the advice for this call.
 
@@ -45,7 +45,7 @@ Out of scope: blocking a bank payment, recording audio, contacting the police, j
 ```mermaid
 flowchart LR
   A[Call on speaker, typed line, or sample] -->|speech to text in the browser| B[Transcript line]
-  C[AI caller: Moss in requests of its own, spoken by Kokoro] <-->|practice call| B
+  C[AI caller: Moss in requests of its own, spoken by Kokoro] <-->|live call| B
   B -->|while it is still being spoken| V
   B --> T[Fixed warning signs]
   P[(Moss index: scam playbooks)] -->|loaded into the prompt, refreshed every 10 minutes| V[Voice lane: streamed verdict]
@@ -88,7 +88,7 @@ Each design choice below was measured on the same calls before and after: the fi
 
 **If Moss fails or takes longer than 2.5 seconds,** the page turns amber and says that the call is not protected right now. Fixed rules (arrest threat, secrecy, OTP request, remote access app, "safe account") still raise STOP, show the pause screen and alert the family contact. The same happens when the demo's daily limit is used up. These rules alone catch fewer than half of our test scams, which is why the page says so.
 
-**The AI caller is kept apart.** Moss plays the caller in separate requests with a prompt of its own. The part that judges the call is not told that it is a practice, or who is calling. The caller speaks sentence by sentence, so Kavach can cut in between two sentences.
+**The AI caller is kept apart.** Moss plays the caller in separate requests with a prompt of its own. The part that judges the call is not told that the caller is an AI, or whom it plays. The caller speaks sentence by sentence, so Kavach can cut in between two sentences.
 
 **The last check is in code.** Two mistakes of the model came up in testing: advice such as "do not pay or tell family", and a German answer to Hindi typed in English letters. The code now replaces both as soon as they appear, and they are never spoken.
 
@@ -112,7 +112,7 @@ For comparison, the smallest possible request to the model took 69 ms from the s
 | --- | --- | --- | --- | --- |
 | 25 test calls, first run | 91 ms | 101 ms | 118 of 125 lines | 125 of 125 |
 | Same, an hour later, newest version | 96 ms | 114 ms | 107 of 125 lines | 125 of 125 |
-| Three practice calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
+| Three live calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
 
 **A spoken answer takes longer than a first token.** The AI caller starts to speak 1.0 to 1.8 seconds after the person's last word (11 turns, laptop, scripted speech recogniser). Kavach waits about 1 second without new words to be sure that the person has finished, or 0.65 seconds if the browser marks the words as final. Meanwhile it already prepares the answer and its voice.
 
@@ -152,7 +152,7 @@ The limit of this evidence: we wrote all of these calls, also the ones based on 
 - **Phones do not let ordinary apps hear a call.** Version 1 listens through the microphone of a second device, with the call on speaker. A product would need a carrier, a dialler app or a conference number.
 - **False alarms cost trust.** The person can always continue, and STOP needs a harmful request, a threat or a demand for secrecy.
 - **Privacy.** A call stays in memory for under an hour and is never written to disk. The only thing stored is the push address of a linked family phone. Transcript text goes to Moss, and browser speech recognition may send audio to the browser maker. The consent screen says this before listening starts. In a practice call, the person's answers also go to Moss as the caller, and the page asks for made-up details only.
-- **The practice call is a demo, not evidence.** The same model plays the caller and judges the call. Section 6 is the evidence.
+- **The live call is a demo, not evidence.** The same model plays the caller and judges the call. Section 6 is the evidence.
 - **Playbook accuracy.** 29 of 39 playbooks name an official or company source, such as RBI, TRAI, I4C, SEBI, the Home Ministry or the text of the law. The other 10 are general guidance.
 - **One copy.** Calls live in one server's memory, so version 1 runs as a single process.
 

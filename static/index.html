@@ -4,90 +4,133 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kavach: a guardian for scam calls</title>
+<meta name="description" content="Kavach listens to a phone call, spots a scam while it happens, and tells you when to hang up. Try it in a live call with an AI caller.">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-level="READY">
-<header>
-  <a class="name" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg>Kavach <span lang="hi">कवच</span></a>
-  <label class="sound"><input type="checkbox" id="sound" checked><i aria-hidden="true"></i>Sound</label>
-</header>
+<body data-level="READY" data-view="start">
 
-<section class="intro">
-  <h1>A scammer calls your parents. Kavach listens, and steps in.</h1>
-  <p>Pick a call and watch what happens.</p>
-  <div class="pick" id="pick" role="group" aria-label="Calls to try"></div>
-  <button class="mic" id="mic" hidden>Or try it with your own voice</button>
-</section>
-
-<ol class="steps" id="steps" aria-label="What Kavach does">
-  <li id="step-listen"><b>Listens</b><span>to the call on speaker</span></li>
-  <li id="step-spot"><b>Spots the scam</b><span>from what is said</span></li>
-  <li id="step-warn"><b>Warns out loud</b><span>and says what to do</span></li>
-  <li id="step-family"><b>Alerts family</b><span>on their own phone</span></li>
-</ol>
+<aside class="nav">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg>Kavach</a>
+  <nav aria-label="Calls to try">
+    <button class="item" id="practice" type="button" aria-current="true"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg>Live call</button>
+    <h2>Sample calls</h2>
+    <div class="pick" id="pick"></div>
+    <h2>More ways to try it</h2>
+    <button class="item" id="mic" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#mic"/></svg>Listen to a real call</button>
+    <button class="item" id="play" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg>Play the scammer</button>
+  </nav>
+  <div class="foot">
+    <button class="item" id="link-phone" type="button"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#smartphone"/></svg>Family phone<small id="linked-short">Not linked</small></button>
+    <label class="item"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#volume"/></svg>Sound<input class="switch" type="checkbox" role="switch" id="sound" checked></label>
+    <p class="moss"><i></i>Moss Inference<span class="mono" id="moss-ms"></span></p>
+  </div>
+</aside>
 
 <main>
-  <section class="call" aria-label="The phone call">
-    <div class="who-line"><span class="dot" aria-hidden="true"></span><div><b id="number">No call yet</b><small id="to" aria-live="polite">The conversation will appear here</small></div><button class="hang-up" id="hang-up" hidden>Hang up</button></div>
-    <p class="note" id="practice-note" hidden>Practice call with an AI. Use made-up details only.</p>
-    <ol class="lines" id="lines" aria-live="polite"></ol>
-    <form id="say">
-      <label for="text" id="say-label">Or play the scammer yourself. Try to get past Kavach.</label>
-      <div><select id="speaker" aria-label="Who is speaking"><option value="caller">Caller</option><option value="person">Me</option></select>
-      <input id="text" maxlength="400" autocomplete="off" placeholder="Say something as the caller">
-      <button>Send</button></div>
+  <section class="start" aria-labelledby="start-title">
+    <h1 id="start-title">Kavach steps in when a call turns into a scam.</h1>
+    <p class="lead">Start a live call and talk to an AI caller. It may be a scammer, or your real bank. Kavach listens, and tells you when to hang up.</p>
+    <form class="ring" id="practise">
+      <div class="who-calls">
+        <span class="avatar"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg></span>
+        <div><b>Unknown number</b><small id="caller-note" aria-live="polite"></small></div>
+        <label class="voice"><span>Answer with my voice</span><input class="switch" type="checkbox" role="switch" id="by-voice" checked></label>
+      </div>
+      <div class="who-row">
+        <fieldset><legend>Who should call you?</legend>
+          <label><input type="radio" name="caller" value="mystery" checked><span>Surprise me</span></label>
+          <label><input type="radio" name="caller" value="police"><span>Fake police</span></label>
+          <label><input type="radio" name="caller" value="bank"><span>Fake bank</span></label>
+          <label><input type="radio" name="caller" value="real-bank"><span>Real bank</span></label>
+        </fieldset>
+        <button class="main big" id="start" value="yes"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg><span id="start-label">Start live call</span></button>
+      </div>
     </form>
-    <button class="play" id="play" hidden>Or play the scammer yourself</button>
+    <p class="start-note" id="start-note" role="alert"></p>
+    <p class="fine"><b>Use made-up details only.</b> Never say a real name, number, code or address. Your answers go to Moss, whose AI plays the caller and checks the call. If you use your voice, your browser turns it into text, and Chrome and Edge may send the audio to Google or Microsoft for this. Kavach records no audio and deletes the text within an hour.</p>
+    <ol class="how" aria-label="What Kavach does">
+      <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#mic"/></svg><b>Listens</b>to the call on speaker</li>
+      <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#search"/></svg><b>Spots the scam</b>from what is said</li>
+      <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#volume"/></svg><b>Warns out loud</b>and says what to do</li>
+      <li><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#smartphone"/></svg><b>Alerts family</b>on their own phone</li>
+    </ol>
   </section>
 
-  <div class="side">
-    <section class="status" id="status" role="status">
-      <p class="speaking" id="speaking" hidden><i></i><i></i><i></i> Kavach is speaking</p>
+  <section class="call" aria-label="The phone call">
+    <header>
+      <span class="avatar"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg></span>
+      <div><b id="number"></b><small id="to" aria-live="polite"></small></div>
+      <time class="mono" id="clock">0:00</time>
+      <button class="hang-up" id="hang-up" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg><span id="hang-up-label">Hang up</span></button>
+    </header>
+    <p class="note" id="practice-note" hidden>You are talking to an AI. Use made-up details only.</p>
+    <div class="talk" id="talk">
+      <ol class="lines" id="lines" aria-live="polite"></ol>
+      <p class="empty" id="empty"></p>
+    </div>
+    <form id="say">
+      <label for="text" id="say-label"></label>
+      <div class="field">
+        <span class="cue" id="cue" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <select id="speaker" aria-label="Who is speaking"><option value="caller">Caller</option><option value="person">Me</option></select>
+        <input id="text" maxlength="400" autocomplete="off">
+        <button class="main" aria-label="Send"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#send"/></svg></button>
+      </div>
+    </form>
+    <button class="main big" id="again" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#phone"/></svg>Start a new live call</button>
+  </section>
+
+  <aside class="side" id="side" aria-label="What Kavach says">
+    <section class="status" role="status">
+      <p class="state"><i></i>Kavach<span class="speaking" id="speaking" hidden><i></i><i></i><i></i>Speaking</span></p>
       <h2 id="status-word"></h2>
       <p class="kind" id="kind" hidden></p>
       <p class="advice" id="status-text"></p>
-      <div class="choice" id="choice" hidden><button id="hang-up-now">Hang up</button><button id="keep-talking">Keep talking</button></div>
-      <button id="again" hidden>Practise again</button>
-      <p id="official" hidden></p>
-      <p id="lost" hidden>Connection lost. Reconnecting…</p>
+      <div class="choice" id="choice" hidden><button id="hang-up-now" type="button">Hang up</button><button id="keep-talking" type="button">Keep talking</button></div>
+      <p class="official" id="official" hidden></p>
+      <p class="lost" id="lost" hidden>Connection lost. Reconnecting…</p>
     </section>
-
-    <section class="card" id="ask-card" hidden><h3>Ask the caller this</h3><p id="question"></p></section>
-    <section class="card" id="why-card" hidden><h3>What gave it away</h3><ul id="why"></ul></section>
 
     <section class="card hold" id="hold" hidden role="alertdialog" aria-labelledby="hold-title">
       <h3 id="hold-title">Pause before you pay</h3>
       <p id="hold-reason"></p>
       <p id="hold-family"></p>
       <p>Kavach cannot stop a payment in your bank app. Only you can.</p>
-      <button id="hold-release">I have checked, continue</button>
+      <button id="hold-release" type="button">I have checked, continue</button>
     </section>
 
-    <section class="card family-card">
-      <h3>Family contact's phone</h3>
-      <div id="guardian"></div>
-      <div class="pair"><img id="qr" width="104" height="104" alt="QR code of the family link" hidden>
-        <p><span class="quiet" id="linked"></span><br><a id="family" target="_blank" rel="noopener">Open the family page</a>
-        <span id="scan" hidden>or scan this once with their phone. It covers every later call.</span></p></div>
-    </section>
-  </div>
-</main>
+    <section class="card" id="ask-card" hidden><h3>Ask the caller this</h3><p class="question" id="question"></p></section>
+    <section class="card" id="why-card" hidden><h3>What gave it away</h3><ul class="why" id="why"></ul></section>
 
-<details id="more">
-  <summary><span>Speed, evidence and complaint draft</span><span class="quiet" id="speed-note"></span></summary>
-  <div class="more">
-    <section><h3>Time to first token</h3>
-      <p class="figure"><b id="median">–</b> median on this call</p>
+    <section class="card"><h3>What Kavach has done</h3>
+      <ol class="steps" id="steps">
+        <li id="step-listen">Listening to the call<time class="mono"></time></li>
+        <li id="step-spot">Scam spotted<time class="mono"></time></li>
+        <li id="step-warn">Warned out loud<time class="mono"></time></li>
+        <li id="step-family">Family alerted<time class="mono"></time></li>
+      </ol>
+    </section>
+
+    <section class="card" id="family-card" hidden><h3>Family contact's phone</h3><div class="guardian" id="guardian"></div></section>
+
+    <section class="card"><h3>Time to first token</h3>
+      <p class="figure"><b id="median">–</b>median on this call</p>
       <div class="strip" id="strip" role="img" aria-label="First token time for each line"></div>
-      <p class="quiet">Each bar is how long Moss took to begin its answer to one line. The rule marks our target, 100 ms. The hackathon asks for 200 ms.</p>
-      <p id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p>
-      <p id="replied" hidden><b id="replied-s"></b> from your last word until the AI caller answers (median).</p></section>
-    <section><h3>Evidence saved</h3><dl id="evidence"></dl><p class="quiet" id="no-evidence">Nothing saved yet.</p>
-      <button id="draft" hidden>Download the 1930 complaint draft</button></section>
-  </div>
-</details>
+      <p class="quiet">How long Moss took to begin its answer to each line. Our target is 100 ms. The hackathon asks for 200 ms.</p>
+      <p class="quiet" id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p>
+      <p class="quiet" id="replied" hidden><b id="replied-s"></b> from your last word until the AI caller answers (median).</p>
+    </section>
+
+    <section class="card" id="evidence-card" hidden><h3>Evidence saved</h3>
+      <dl id="evidence"></dl>
+      <button id="draft" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#download"/></svg>Complaint draft for 1930</button>
+    </section>
+  </aside>
+</main>
 
 <dialog id="consent" aria-labelledby="consent-title">
   <form method="dialog">
@@ -99,27 +142,19 @@
       <li>Kavach does not record audio, and it deletes the text within an hour.</li>
       <li>It listens for English.</li>
     </ul>
-    <div class="choices"><button value="no">Not now</button><button class="main" value="yes">Start listening</button></div>
+    <footer><button value="no">Not now</button><button class="main" value="yes">Start listening</button></footer>
   </form>
 </dialog>
-<dialog id="practise" aria-labelledby="practise-title">
+
+<dialog id="link" aria-labelledby="link-title">
   <form method="dialog">
-    <h2 id="practise-title">An AI calls you. Is it a scam?</h2>
-    <p>Talk to the caller as you would on the phone. Kavach listens and steps in if it has to. At the end you learn who it really was.</p>
-    <fieldset><legend>Who should call?</legend>
-      <label><input type="radio" name="caller" value="mystery" checked><span>Mystery caller</span></label>
-      <label><input type="radio" name="caller" value="police"><span>Fake police</span></label>
-      <label><input type="radio" name="caller" value="bank"><span>Fake bank</span></label>
-      <label><input type="radio" name="caller" value="real-bank"><span>Real bank</span></label>
-    </fieldset>
-    <label class="tick"><input type="checkbox" id="by-voice" checked> Answer with my voice</label>
-    <ul>
-      <li><b>Use made-up details only.</b> Never say a real name, number, code or address.</li>
-      <li>Your answers go to Moss, whose AI plays the caller and checks the call for scams.</li>
-      <li>If you use your voice, your browser turns it into text. Chrome and Edge may send the audio to Google or Microsoft to do this.</li>
-      <li>Kavach does not record audio, and it deletes the text within an hour.</li>
-    </ul>
-    <div class="choices"><button value="no">Not now</button><button class="main" value="yes">Start the call</button></div>
+    <h2 id="link-title">Link a family phone</h2>
+    <p>When a call turns into a scam, their phone gets an alert. Link it once, and it covers every later call.</p>
+    <div class="pair">
+      <img id="qr" width="112" height="112" alt="QR code of the family link" hidden>
+      <div><p id="linked"></p><p id="scan" hidden>Scan this code with their phone, then turn on alerts there.</p><a id="family" target="_blank" rel="noopener">Open the family page</a></div>
+    </div>
+    <footer><button value="no">Close</button></footer>
   </form>
 </dialog>
 <script type="module" src="/static/app.js"></script>
