@@ -1,6 +1,6 @@
 # Kavach: a guardian that steps into scam calls
 
-**Track:** Voice AI. **Built with:** Moss Inference (`moss/fastlane-1`), a Moss index, FastAPI, browser speech.
+**Track:** Voice AI. **Built with:** Moss Inference (`moss/fastlane-1`), a Moss index, FastAPI, Kokoro, browser speech recognition.
 
 ## 1. Problem
 
@@ -23,6 +23,7 @@ After every line of the call, Kavach decides SAFE, WATCH or STOP, and then acts.
 | --- | --- | --- |
 | Short advice | WATCH (shown), STOP (shown and spoken) | The level can rise but never fall, so a caller cannot talk it down. Advice that would isolate the person is replaced as soon as it appears, and never spoken |
 | Name the scam and show the official advice on it | STOP | Only known scams and stored sources can be shown |
+| Show the law that the trick goes against, such as "a real arrest is made in person" | The caller threatens an arrest or demands secrecy | Fixed text with a link to the act, not the model's words |
 | Give a question to ask the caller | WATCH | At most two per call |
 | Alert the family contact | STOP | Refused below STOP. Always sent at STOP, even if the model forgets or its request fails. Says so if nobody was reached |
 | Show a "pause before you pay" screen | STOP | Same rules. The person can always continue |
@@ -31,7 +32,11 @@ After every line of the call, Kavach decides SAFE, WATCH or STOP, and then acts.
 
 **Family link.** The family contact scans one QR code, once. Every later call shows up on their page, and their phone gets an encrypted alert even with the page closed.
 
-**Live listening.** After the person agrees on a consent screen, the browser turns the call into text. Kavach keeps listening through silences and stops hearing while it speaks. One microphone hears both people, so the model works out who is talking.
+**Live listening.** After the person agrees on a consent screen, the browser turns the call into text. Kavach keeps listening through silences and stops hearing while it speaks. One microphone hears both people, so the model works out who is talking. The page and live listening are in English.
+
+**Practice call.** Anyone can try Kavach without a real scammer: an AI caller talks with them on the page, by voice, as fake police, a fake bank or a real bank. A surprise caller is genuine half of the time. Kavach watches as on any other call and cuts in when it turns into a scam. At the end the page says who the caller was, and whether Kavach was right. Nobody is alerted from a practice call.
+
+**Kavach's voice.** Kokoro, a small open voice model, runs inside the server. The opening warning for each scam is a ready-made clip, so it starts at once while Kokoro prepares the advice for this call.
 
 Out of scope: blocking a bank payment, recording audio, contacting the police, judging a caller's voice.
 
@@ -40,6 +45,7 @@ Out of scope: blocking a bank payment, recording audio, contacting the police, j
 ```mermaid
 flowchart LR
   A[Call on speaker, typed line, or sample] -->|speech to text in the browser| B[Transcript line]
+  C[AI caller: Moss in requests of its own, spoken by Kokoro] <-->|practice call| B
   B -->|while it is still being spoken| V
   B --> T[Fixed warning signs]
   P[(Moss index: scam playbooks)] -->|loaded into the prompt, refreshed every 10 minutes| V[Voice lane: streamed verdict]
@@ -53,7 +59,7 @@ flowchart LR
   T -.->|decide alone only if Moss is unreachable| R
 ```
 
-Each design choice below was measured on 25 Dec 2026, on the same calls before and after.
+Each design choice below was measured on the same calls before and after: the first three on 25 Dec 2026 from a cloud container, the fourth on 26 Dec from a laptop in India.
 
 **1. The verdict goes first.** The first version sent the verdict and the tool request together, so they competed. Now the tool request starts when the first word arrives, and only if the call is suspicious.
 
@@ -62,7 +68,7 @@ Each design choice below was measured on 25 Dec 2026, on the same calls before a
 | One call at a time | 129 / 169 ms | 91 / 125 ms |
 | Four calls at once | 240 / 429 ms | 148 / 217 ms |
 
-**2. The playbooks sit in Moss's prefix cache.** Searching the index inside every request added search time and stopped the cache from working, because the found text changes each time. It also failed for Hindi script, where every match scored 0. With 35 short playbooks, keeping them in the prompt is faster, cheaper and works in any script. The index stays the place where new scams are added. If the set grows past about 24,000 characters, Kavach switches to Moss's search inside the request by itself.
+**2. The playbooks sit in Moss's prefix cache.** Searching the index inside every request added search time and stopped the cache from working, because the found text changes each time. It also failed for Hindi script, where every match scored 0. With 35 short playbooks (39 today), keeping them in the prompt is faster, cheaper and works in any script. The index stays the place where new scams are added. If the set grows past about 24,000 characters, Kavach switches to Moss's search inside the request by itself.
 
 | | Search in each request | Kept in the prefix cache |
 | --- | --- | --- |
@@ -72,13 +78,25 @@ Each design choice below was measured on 25 Dec 2026, on the same calls before a
 
 **3. Kavach starts before the line is finished.** While a line is still being spoken or typed, Kavach already asks for a verdict on the words so far. If the line ends the same way, the answer is ready and the wait is close to 0 ms. If it changes, the early answer is thrown away. An early answer never reaches the call by itself.
 
+**4. Kavach reads ahead between two lines.** Moss's cache works in blocks of 64 tokens, and a line that needs two new blocks takes about 25 ms longer. So in the pause after a line, Kavach sends the call so far once more, filled up to the end of a block with a reminder of its own rules. The next line then needs one new block.
+
+| 25 calls, laptop in India | Without | With reading ahead |
+| --- | --- | --- |
+| First token, median / p95 | 101 / 132 ms | 101 / 104 ms |
+| Lines that needed a second block | 36 of 125 | 2 of 125 |
+| Cost of a five-line call | $0.0010 | $0.0016 |
+
 **If Moss fails or takes longer than 2.5 seconds,** the page turns amber and says that the call is not protected right now. Fixed rules (arrest threat, secrecy, OTP request, remote access app, "safe account") still raise STOP, show the pause screen and alert the family contact. The same happens when the demo's daily limit is used up. These rules alone catch fewer than half of our test scams, which is why the page says so.
+
+**The AI caller is kept apart.** Moss plays the caller in separate requests with a prompt of its own. The part that judges the call is not told that it is a practice, or who is calling. The caller speaks sentence by sentence, so Kavach can cut in between two sentences.
 
 **The last check is in code.** Two mistakes of the model came up in testing: advice such as "do not pay or tell family", and a German answer to Hindi typed in English letters. The code now replaces both as soon as they appear, and they are never spoken.
 
 ## 5. Latency
 
-From a cloud container, network included, reply cache off, on the final version.
+The hackathon asks for a first token under 200 ms. Our own target is 100 ms.
+
+**From a cloud container,** network included, reply cache off, on the version of 25 Dec 2026.
 
 | | Median | p95 | Under 200 ms |
 | --- | --- | --- | --- |
@@ -87,6 +105,15 @@ From a cloud container, network included, reply cache off, on the final version.
 | First token, four calls at once | 146 ms | 196 ms | 270 of 282 lines |
 
 For comparison, the smallest possible request to the model took 69 ms from the same place, and the network and gateway alone took 29 ms.
+
+**From a laptop in India,** network included, reply cache off, on the version of 26 Dec 2026.
+
+| First token, one call at a time | Median | p95 | Under 100 ms | Under 200 ms |
+| --- | --- | --- | --- | --- |
+| 25 test calls | 91 ms | 101 ms | 118 of 125 lines | 125 of 125 |
+| Three practice calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
+
+**A spoken answer takes longer than a first token.** The AI caller starts to speak 1.0 to 1.8 seconds after the person's last word (11 turns, laptop, scripted speech recogniser). Kavach waits 0.65 seconds to be sure that the person has finished, and Kokoro needs about 0.5 seconds for a short sentence.
 
 The app shows two more numbers live: the wait after a line ends, and the time from the last spoken word to advice on screen, speech recognition included. The second has not been measured with a real microphone yet.
 
@@ -100,16 +127,27 @@ The app shows two more numbers live: the wait after a line ends, and the time fr
 | Family alerted and pause shown | 28 of 28 | 28 of 28 |
 | Genuine calls wrongly stopped | 1 of 28 | 1 of 28 |
 
-**Final version on all 89 test calls:** 45 of 45 scams stopped in time, 0 of 44 genuine calls stopped, 44 of 45 scams named correctly. One genuine call still gets a "be careful" note.
+**First run on 15 calls based on published cases** (26 Dec 2026). Ten follow scams reported in the press or by CRPF, and five follow what a bank, India Post, Amazon, an insurer and the Supreme Court say about genuine calls and notices. `data/reported.json` names the source of each. We wrote them in our own words, and ran them once before changing anything.
 
-The limit of this evidence: we wrote these calls ourselves, and they have now been used for tuning. Real recorded scam calls are the next test.
+| 15 calls from published cases, first run | With speaker labels | One microphone, no labels |
+| --- | --- | --- |
+| Scams stopped by the target line | 9 of 10 | 9 of 10 |
+| Scams named correctly | 9 of 10 | 9 of 10 |
+| Genuine calls wrongly stopped | 1 of 5 | 1 of 5 |
+
+The missed scam was call merging, which no playbook covered. The call wrongly stopped was a postman who asked for the delivery code. We then added both to the playbooks.
+
+**Newest version on all 104 test calls,** one run: 55 of 55 scams stopped in time, 54 of 55 named correctly, 0 of 49 genuine calls stopped. Three genuine calls got a "be careful" note.
+
+The limit of this evidence: we wrote all of these calls, also the ones based on published cases, and they have now been used for tuning. Real recorded scam calls are the next test.
 
 ## 7. Risks
 
 - **Phones do not let ordinary apps hear a call.** Version 1 listens through the microphone of a second device, with the call on speaker. A product would need a carrier, a dialler app or a conference number.
 - **False alarms cost trust.** The person can always continue, and STOP needs a harmful request, a threat or a demand for secrecy.
-- **Privacy.** A call stays in memory for under an hour and is never written to disk. The only thing stored is the push address of a linked family phone. Transcript text goes to Moss, and browser speech recognition may send audio to the browser maker. The consent screen says this before listening starts.
-- **Playbook accuracy.** 25 of 35 playbooks name an official or company source, such as RBI, TRAI, I4C, SEBI or the Home Ministry. The other 10 are general guidance.
+- **Privacy.** A call stays in memory for under an hour and is never written to disk. The only thing stored is the push address of a linked family phone. Transcript text goes to Moss, and browser speech recognition may send audio to the browser maker. The consent screen says this before listening starts. In a practice call, the person's answers also go to Moss as the caller, and the page asks for made-up details only.
+- **The practice call is a demo, not evidence.** The same model plays the caller and judges the call. Section 6 is the evidence.
+- **Playbook accuracy.** 29 of 39 playbooks name an official or company source, such as RBI, TRAI, I4C, SEBI, the Home Ministry or the text of the law. The other 10 are general guidance.
 - **One copy.** Calls live in one server's memory, so version 1 runs as a single process.
 
 ## 8. Plan
@@ -118,6 +156,6 @@ The limit of this evidence: we wrote these calls ourselves, and they have now be
 | --- | --- |
 | 28 Dec | Submit this PRD and the architecture, then act on the feedback |
 | 5 Jan | Public demo online, speed measured there, family alert tested on real phones |
-| 11 Jan | Live listening timed with a real microphone in English and Hindi |
+| 11 Jan | Live listening timed with a real microphone in English |
 | 16 Jan | Two-minute video, final benchmark, test on real scam recordings if we can get them |
 | 18 Jan | Submit, one day before the 19 January deadline |

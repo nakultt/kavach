@@ -2,10 +2,12 @@
 
 Kavach listens to a phone call and steps in when it turns into a scam: it tells the person what to do, names the scam with the official advice on it, alerts a family contact's phone, and saves evidence for a complaint. Built on [Moss Inference](https://docs.moss.dev) for the Moss Inference Hackathon, Voice AI track.
 
-- **First token: about 91 ms median, 109 to 121 ms p95** (one call at a time, measured from a cloud container with the reply cache off). All 165 lines were under 200 ms.
-- **From a laptop in India: 87 to 97 ms median** on the three sample calls played in the page, 101 ms median and 132 ms p95 on the 25 benchmark calls (125 of 125 lines under 200 ms).
+- **Talk to it.** Press **Practice call** and an AI caller phones you: fake police, a fake bank, a real bank, or a surprise. Answer by voice or by typing. Kavach cuts in when the call turns into a scam.
+- **First token: about 91 ms median, 109 to 121 ms p95** (one call at a time, measured from a cloud container on 25 Dec 2026, with the reply cache off). All 165 lines were under 200 ms.
+- **From a laptop in India, newest version: 91 ms median, 101 ms p95** on the 25 benchmark calls (26 Dec 2026). Of 125 lines, 118 were under our own target of 100 ms, and all were under 200 ms.
 - **It starts checking while a line is still being spoken or typed,** so the answer is usually ready when the line ends.
-- **First run on 56 unseen calls: 28 of 28 scams stopped, 1 of 28 genuine calls wrongly stopped.** We wrote the calls ourselves.
+- **First run on 56 unseen calls that we wrote: 28 of 28 scams stopped, 1 of 28 genuine calls wrongly stopped.**
+- **First run on 15 calls based on published cases: 9 of 10 scams stopped, 1 of 5 genuine calls wrongly stopped.** The cases are named in `data/reported.json`.
 - **It speaks with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), inside its own server.** The opening warning is a ready-made clip that starts at once, while Kokoro prepares the advice for this call.
 
 Design, measurements and limits are in [docs/PRD.md](docs/PRD.md).
@@ -28,7 +30,7 @@ Copy `.env.example` to `.env`, fill in the two Moss values, then:
 set -a; . ./.env; set +a; .venv/bin/python main.py
 ```
 
-Open http://localhost:8000. Kavach also loads its playbooks into a Moss index in your project. Add a scam there and Kavach learns it within 10 minutes. Pick a sample call, type as the caller and try to get past it, or press **Or try it with your own voice** (Chrome or Edge). The first start fetches the Kokoro model once (92 MB). Until it is ready, the ready-made clips play and the browser's voice reads the rest.
+Open http://localhost:8000. Kavach also loads its playbooks into a Moss index in your project. Add a scam there and Kavach learns it within 10 minutes. Pick a sample call, press **Practice call** to talk to an AI caller, type as the scammer and try to get past Kavach, or press **Or try it with your own voice** (Chrome or Edge). The page and live listening are in English. The first start fetches the Kokoro model once (94 MB). Until it is ready, the ready-made clips play and the browser's voice reads the rest.
 
 On Windows PowerShell, after filling in `.env`:
 
@@ -40,25 +42,39 @@ On Windows PowerShell, after filling in `.env`:
 .venv\Scripts\uvicorn app.main:app --port 8000 --env-file .env
 ```
 
+## The practice call
+
+You know that the caller is an AI. You do not know whether it is a scammer: a surprise caller is genuine half of the time. At the end the page says who it was and at which sentence Kavach stepped in, also when Kavach got it wrong.
+
+- **Moss plays the caller too,** in requests of its own with a prompt of its own (`app/practice.py`). The part that judges the call is not told that it is a practice or who is calling.
+- **It is a demo, not evidence.** The same model plays the caller and judges it. How well Kavach works is measured with the fixed calls below.
+- **The caller answers 1.0 to 1.8 seconds after your last word** (laptop, scripted speech recogniser, 11 turns, without the turns in which Kavach spoke first). 0.65 seconds of this is waiting to be sure that you have finished. Most of the rest is Kokoro making the sentence, which takes about 0.5 seconds for six words. The first token itself takes about 0.1 seconds.
+- **Nobody is alerted,** and no complaint can be drafted from it. The page asks you to use made-up details only.
+
+Not tested yet: the practice call with a real microphone.
+
 ## Put it online
 
 Any host that runs one Python process works. It starts with `python main.py`, reads the port from `PORT`, and keeps linked phones in `DATA_DIR`. Set `MOSS_PROJECT_ID`, `MOSS_PROJECT_KEY` and `KAVACH_URL` in the host's settings, never in the code. Phone alerts and the microphone need https.
 
-It must run as a single process, because calls live in memory. A public demo spends your Moss credits: `KAVACH_DAILY_REQUESTS` (default 3000) caps it per day. A five-line call costs about $0.001. Over the limit, the fixed rules still watch a call that is under way, and the page says so. After you deploy, open `/api/visitor`: it must show your own address, or set `KAVACH_PROXIES` as `.env.example` explains.
+It must run as a single process, because calls live in memory. A public demo spends your Moss credits: `KAVACH_DAILY_REQUESTS` (default 3000) caps it per day. A five-line call costs about $0.002, and a practice call of ten turns $0.010 to $0.015 (one run each with a real and a fake caller). Over the limit, the fixed rules still watch a call that is under way, and the page says so. After you deploy, open `/api/visitor`: it must show your own address, or set `KAVACH_PROXIES` as `.env.example` explains.
 
 With Kokoro loaded, the server used about 480 MB of memory on our laptop. On a very small host, set `KAVACH_VOICE=off`: the ready-made clips still play, and the browser's voice reads the rest.
 
 ## What made the first token faster
 
-Measured from a laptop in India on 25 Dec 2026, one change at a time.
+Measured from a laptop in India on 25 and 26 Dec 2026, one change at a time.
 
 | Change | Before | After |
 | --- | --- | --- |
 | End the fixed prompt just after one of Moss's 64-token cache blocks, so that a line rarely needs two blocks. First line of a call, median | 114 ms | 89 ms |
 | Keep the connection open during pauses. The SDK drops it after 5 idle seconds. First token after 15 to 50 idle seconds | 251 to 281 ms | 98 to 113 ms |
 | Start checking a sample call mid-sentence, as live listening does. Median and p95 | 97 and 128 ms | 91 and 116 ms |
+| Read ahead in the pause between two lines: load the call so far into Moss's cache, and fill up its last 64-token block with a reminder of Kavach's own rules. The next line then needs one new block. 25 benchmark calls, median and p95 | 101 and 132 ms | 101 and 104 ms |
 
-After the first change, all 89 test calls were run again: 45 of 45 scams stopped in time and named correctly, 0 of 44 genuine calls stopped, and 2 of 44 got a "be careful" note (1 before). Answers vary a little: a later run of 25 of these calls named 12 of 13 scams correctly.
+Reading ahead costs one small extra request for each line: a five-line call went from $0.0010 to $0.0016. The base speed changes with the time of day: a later run of the same calls gave 91 and 101 ms.
+
+After the last change, all 104 test calls were run once more: 55 of 55 scams stopped in time, 54 of 55 named correctly, 0 of 49 genuine calls stopped, and 3 of 49 got a "be careful" note. All of these calls have now been used for tuning. Answers vary a little from run to run.
 
 ## Check it
 
@@ -67,14 +83,14 @@ After the first change, all 89 test calls were run again: 45 of 45 scams stopped
 ```
 
 ```bash
-node --test tests/listen.test.mjs
+node --test tests/listen.test.mjs tests/practice.test.mjs tests/speech.test.mjs
 ```
 
 ```bash
 .venv/bin/python scripts/bench.py
 ```
 
-The tests need no key. The benchmark makes real Moss requests: 25 calls, about 25 seconds, about $0.03. Add `--set unseen --parallel 4`, `--unlabelled` or `--knowledge search` to compare.
+The tests need no key. The benchmark makes real Moss requests: 25 calls, about 2 minutes, about $0.05. It waits 0.4 seconds between two lines, because Kavach uses the pause; `--pause 0` turns this off. Add `--set reported`, `--set unseen --parallel 4`, `--unlabelled` or `--knowledge search` to compare.
 
 ## Where things are
 
@@ -86,10 +102,13 @@ The tests need no key. The benchmark makes real Moss requests: 25 calls, about 2
 | `app/knowledge.py` | The playbooks: prompt cache, Moss index, search |
 | `app/family.py` | The family link and phone alerts |
 | `app/tripwire.py` | Fixed rules used when Moss is unreachable |
-| `app/voice.py` | Kavach's voice: Kokoro in this server |
+| `app/practice.py` | The AI caller of the practice call |
+| `app/voice.py` | Kokoro in this server: Kavach's voice and the AI caller's |
 | `static/listen.js` | Live listening in the browser |
+| `static/practice.js` | Whose turn it is in a practice call |
 | `static/speech.js` | Everything the page says or plays |
 | `static/voice/` | Ready-made clips, made by `scripts/make_clips.py` |
 | `scripts/bench.py` | Quality, latency and cost on fixed calls |
-| `data/playbooks.json` | Scam and genuine-call knowledge with sources |
-| `data/eval.json`, `holdout.json`, `unseen.json` | Benchmark calls |
+| `data/playbooks.json` | Scams, genuine calls and three legal facts, with sources |
+| `data/eval.json`, `holdout.json`, `unseen.json` | Benchmark calls that we made up |
+| `data/reported.json` | Benchmark calls based on published cases, each with its source |
