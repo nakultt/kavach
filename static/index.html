@@ -30,10 +30,11 @@
 
 <main>
   <section class="call" aria-label="The phone call">
-    <div class="who-line"><span class="dot" aria-hidden="true"></span><div><b id="number">No call yet</b><small id="to">The conversation will appear here</small></div></div>
+    <div class="who-line"><span class="dot" aria-hidden="true"></span><div><b id="number">No call yet</b><small id="to" aria-live="polite">The conversation will appear here</small></div><button class="hang-up" id="hang-up" hidden>Hang up</button></div>
+    <p class="note" id="practice-note" hidden>Practice call with an AI. Use made-up details only.</p>
     <ol class="lines" id="lines" aria-live="polite"></ol>
     <form id="say">
-      <label for="text">Or play the scammer yourself. Try to get past Kavach.</label>
+      <label for="text" id="say-label">Or play the scammer yourself. Try to get past Kavach.</label>
       <div><select id="speaker" aria-label="Who is speaking"><option value="caller">Caller</option><option value="person">Me</option></select>
       <input id="text" maxlength="400" autocomplete="off" placeholder="Say something as the caller">
       <button>Send</button></div>
@@ -46,6 +47,8 @@
       <h2 id="status-word"></h2>
       <p class="kind" id="kind" hidden></p>
       <p class="advice" id="status-text"></p>
+      <div class="choice" id="choice" hidden><button id="hang-up-now">Hang up</button><button id="keep-talking">Keep talking</button></div>
+      <button id="again" hidden>Practise again</button>
       <p id="official" hidden></p>
       <p id="lost" hidden>Connection lost. Reconnecting…</p>
     </section>
@@ -77,8 +80,9 @@
     <section><h3>Time to first token</h3>
       <p class="figure"><b id="median">–</b> median on this call</p>
       <div class="strip" id="strip" role="img" aria-label="First token time for each line"></div>
-      <p class="quiet">Each bar is how long Moss took to begin its answer to one line. The rule marks 200 ms.</p>
-      <p id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p></section>
+      <p class="quiet">Each bar is how long Moss took to begin its answer to one line. The rule marks our target, 100 ms. The hackathon asks for 200 ms.</p>
+      <p id="waited" hidden><b id="waited-ms"></b> from the last spoken word to advice on screen (median, speech recognition included).</p>
+      <p id="replied" hidden><b id="replied-s"></b> from your last word until the AI caller answers (median).</p></section>
     <section><h3>Evidence saved</h3><dl id="evidence"></dl><p class="quiet" id="no-evidence">Nothing saved yet.</p>
       <button id="draft" hidden>Download the 1930 complaint draft</button></section>
   </div>
@@ -92,10 +96,29 @@
       <li>Your browser turns the speech into text. Chrome and Edge may send the audio to Google or Microsoft to do this.</li>
       <li>The text goes to Moss, which checks it for scams. A linked family phone can read it live.</li>
       <li>Kavach does not record audio, and it deletes the text within an hour.</li>
+      <li>It listens for English.</li>
     </ul>
-    <label>Language of the call
-      <select id="lang"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="ta-IN">தமிழ்</option><option value="te-IN">తెలుగు</option><option value="mr-IN">मराठी</option><option value="bn-IN">বাংলা</option></select></label>
     <div class="choices"><button value="no">Not now</button><button class="main" value="yes">Start listening</button></div>
+  </form>
+</dialog>
+<dialog id="practise" aria-labelledby="practise-title">
+  <form method="dialog">
+    <h2 id="practise-title">An AI calls you. Is it a scam?</h2>
+    <p>Talk to the caller as you would on the phone. Kavach listens and steps in if it has to. At the end you learn who it really was.</p>
+    <fieldset><legend>Who should call?</legend>
+      <label><input type="radio" name="caller" value="mystery" checked><span>Mystery caller</span></label>
+      <label><input type="radio" name="caller" value="police"><span>Fake police</span></label>
+      <label><input type="radio" name="caller" value="bank"><span>Fake bank</span></label>
+      <label><input type="radio" name="caller" value="real-bank"><span>Real bank</span></label>
+    </fieldset>
+    <label class="tick"><input type="checkbox" id="by-voice" checked> Answer with my voice</label>
+    <ul>
+      <li><b>Use made-up details only.</b> Never say a real name, number, code or address.</li>
+      <li>Your answers go to Moss, whose AI plays the caller and checks the call for scams.</li>
+      <li>If you use your voice, your browser turns it into text. Chrome and Edge may send the audio to Google or Microsoft to do this.</li>
+      <li>Kavach does not record audio, and it deletes the text within an hour.</li>
+    </ul>
+    <div class="choices"><button value="no">Not now</button><button class="main" value="yes">Start the call</button></div>
   </form>
 </dialog>
 <script type="module" src="/static/app.js"></script>

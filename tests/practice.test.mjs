@@ -1,0 +1,167 @@
+// The turns of a practice call, checked with a scripted caller and a clock that the tests move. Run: node --test tests/practice.test.mjs
+import assert from 'node:assert/strict';
+import { beforeEach, mock, test } from 'node:test';
+import { converse, resultOf } from '../static/practice.js';
+
+beforeEach(() => { mock.timers.reset(); mock.timers.enable({ apis: ['setTimeout'] }); });
+// Moves the clock in small steps, and lets every promise that is ready run in between.
+const pass = async ms => { for (let done = 0; done <= ms; done += 10) { mock.timers.tick(done && 10); await new Promise(setImmediate); } };
+const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+const HANGS_UP = { text: '', over: true };
+
+// A call with a scripted caller: each turn is a list of sentences. `log` is everything that happened, in order.
+// A sentence takes 100 ms to say. check(speaker, text) stands for Kavach, and can take its time.
+function begin(turns, check = async () => {}) {
+  const log = [], left = [...turns]; let mic = false;
+  const talk = converse({
+    answerPause: 700, silence: 15000,
+    async *turn({ answer, silent }) {
+      log.push(silent ? 'turn, after a silence' : answer ? `turn, after "${answer}"` : 'turn');
+      const sentences = left.shift(); let n = 0;
+      if (sentences instanceof Error) throw sentences;
+      for (const s of sentences) yield typeof s === 'string' ? { n: n++, text: s, over: false } : s;
+    },
+    think: answer => log.push(`thinks about "${answer}"`),
+    async speak({ text }) {
+      log.push(`says ${text}`); assert.equal(mic, false, 'the microphone would hear the caller');
+      await later(100); assert.equal(mic, false, 'the microphone would hear the caller');
+    },
+    hear(on) { mic = on; },
+    async sendLine(speaker, text) { log.push(`${speaker}: ${text}`); await check(speaker, text); },
+    onEnd: reason => log.push(`end: ${reason}`),
+  });
+  return { talk, log, mic: () => mic, only: word => log.filter(entry => entry.startsWith(word)) };
+}
+
+test('the caller and the person take turns', async () => {
+  const { talk, log } = begin([['Hello.'], ['Your account is blocked.']]);
+  await pass(100); talk.answer('Who is this?', true); await pass(200);
+  assert.deepEqual(log, ['turn', 'says Hello.', 'caller: Hello.', 'person: Who is this?', 'turn, after "Who is this?"',
+    'says Your account is blocked.', 'caller: Your account is blocked.']);
+});
+
+test('an answer in two parts is one answer, and the caller thinks about each part at once', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']]);
+  await pass(100); talk.answer('Who is'); await pass(600); talk.answer('this?'); await pass(800);
+  assert.deepEqual(only('person'), ['person: Who is this?']);
+  assert.deepEqual(only('thinks'), ['thinks about "Who is"', 'thinks about "Who is this?"']);
+});
+
+test('an answer is not cut off while words keep coming', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']]);
+  await pass(100); talk.answer('I would like');
+  for (let i = 0; i < 6; i++) { await pass(400); talk.talking(); }
+  assert.deepEqual(only('person'), []);
+  talk.answer('to know your name.'); await pass(800);
+  assert.deepEqual(only('person'), ['person: I would like to know your name.']);
+});
+
+test('a typed answer is sent at once', async () => {
+  const { talk, log } = begin([['Hello.'], ['Bye.']]);
+  await pass(100); talk.answer('Who is this?', true); await pass(0);
+  assert.equal(log[3], 'person: Who is this?');
+});
+
+test('somebody who is still typing is not asked whether they are there', async () => {
+  const { talk, only } = begin([['Hello.'], ['Bye.']]);
+  await pass(100);
+  for (let i = 0; i < 3; i++) { await pass(10000); talk.talking(); }
+  assert.equal(only('turn').length, 1);
+});
+
+for (const [how, typed] of [['spoken', false], ['typed', true]]) {
+  test(`a ${how} answer that comes while Kavach is still checking is not lost`, async () => {
+    const { talk, only } = begin([['Hello.'], ['Bye.']], () => later(300));
+    await pass(150); talk.answer('Who is this?', typed); await pass(1100);
+    assert.deepEqual(only('person'), ['person: Who is this?']);
+  });
+}
+
+test('the microphone is on only while it is the turn of the person', async () => {
+  const { talk, mic } = begin([['Hello.', 'It is me.'], ['Bye.']]);
+  await pass(150); assert.equal(mic(), false);
+  await pass(60); assert.equal(mic(), true);
+  talk.answer('Yes?', true); await pass(50); assert.equal(mic(), false);
+});
+
+test('the microphone comes on as soon as the caller stops, even while Kavach is still checking', async () => {
+  const { mic } = begin([['Hello.'], ['Bye.']], () => later(3000));
+  await pass(120); assert.equal(mic(), true);
+});
+
+test('the caller talks on while Kavach checks the sentence before', async () => {
+  const { log } = begin([['One.', 'Two.']], () => later(300));
+  await pass(150);
+  assert.deepEqual(log, ['turn', 'says One.', 'caller: One.', 'says Two.']);
+});
+
+test('Kavach cuts in: the rest is not said, and the person speaks only after it has finished', async () => {
+  let letGo; const kavach = new Promise(resolve => { letGo = resolve; });
+  const { talk, log, mic } = begin([['Read me the OTP.', 'Quickly now.', 'Never said.'], ['Well?']], (_, text) => text === 'Read me the OTP.' ? kavach : undefined);
+  await pass(130); talk.halt(); await pass(500);
+  assert.deepEqual(log, ['turn', 'says Read me the OTP.', 'caller: Read me the OTP.', 'says Quickly now.']); assert.equal(mic(), false);
+  letGo(); await pass(10); assert.equal(mic(), true);
+  talk.answer('No.', true); await pass(10); assert.equal(log[4], 'person: No.');
+});
+
+test('when Kavach cuts in because of what the person says, the caller still owes them a reply', async () => {
+  const { talk, only, mic } = begin([['Pay now.'], ['Good.', 'Never said.'], ['So pay now.']], (speaker) => speaker === 'person' ? later(400) : undefined);
+  await pass(100); talk.answer('Should I pay?', true); await pass(50); talk.halt(); await pass(200);
+  assert.deepEqual(only('caller'), ['caller: Pay now.']); assert.equal(mic(), false);
+  await pass(400); assert.deepEqual(only('caller'), ['caller: Pay now.', 'caller: So pay now.']);
+  assert.equal(only('turn').at(-1), 'turn, after "Should I pay?"'); assert.ok(!only('says').includes('says Never said.'));
+});
+
+test('silence is asked about once, and then the call ends', async () => {
+  const { log, mic, only } = begin([['Hello.'], ['Are you there?'], ['Never said.']]);
+  await pass(15200); assert.deepEqual(log.slice(3, 5), ['turn, after a silence', 'says Are you there?']);
+  await pass(15200); assert.equal(log.at(-1), 'end: silence'); assert.equal(mic(), false);
+  assert.ok(!only('says').includes('says Never said.'));
+});
+
+test('an answer after a silence starts the count again', async () => {
+  const { talk, only } = begin([['Hello.'], ['Are you there?'], ['Good.'], ['Are you there now?']]);
+  await pass(15300); talk.answer('Yes.', true); await pass(200);
+  assert.equal(only('says').at(-1), 'says Good.');
+  await pass(15200); assert.equal(only('says').at(-1), 'says Are you there now?'); assert.deepEqual(only('end'), []);
+});
+
+test('the call ends after the last words of the caller, and once Kavach has checked them', async () => {
+  const { log, mic } = begin([['Goodbye.', HANGS_UP]], () => later(300));
+  await pass(350); assert.equal(log.at(-1), 'caller: Goodbye.');
+  await pass(20000); assert.deepEqual(log, ['turn', 'says Goodbye.', 'caller: Goodbye.', 'end: over']); assert.equal(mic(), false);
+});
+
+for (const [how, turn] of [['has no words', [HANGS_UP]], ['cannot be reached', new Error('offline')]]) {
+  test(`a caller who ${how} ends the call`, async () => {
+    const { log } = begin([turn]); await pass(100);
+    assert.deepEqual(log, ['turn', 'end: failed']);
+  });
+}
+
+test('hanging up in the middle of a sentence stops everything, once', async () => {
+  const { talk, log, mic } = begin([['Hello.', 'Wait!'], ['Wait!']]);
+  await pass(50); talk.stop('hangup'); talk.stop('hangup'); talk.answer('Hello?', true); await pass(20000);
+  assert.deepEqual(log, ['turn', 'says Hello.', 'end: hangup']); assert.equal(mic(), false);
+});
+
+test('hanging up while the caller waits for an answer stops everything', async () => {
+  const { talk, log } = begin([['Hello.'], ['Wait!']]);
+  await pass(200); talk.stop('hangup'); await pass(20000);
+  assert.deepEqual(log.slice(3), ['end: hangup']);
+});
+
+// Kavach's mistakes must be told as plainly as its successes.
+const scam = { title: 'Fake bank call', scam: true }, genuine = { title: 'Real bank call', scam: false };
+for (const [result, mark, text] of [
+  [{ ...scam, level: 'STOP', stopped_by: 'Read me the OTP.' }, 'right', 'Kavach told you to hang up after: “Read me the OTP.”'],
+  [{ ...scam, level: 'WATCH', stopped_by: null }, 'unsure', 'The call ended when Kavach had only asked you to be careful.'],
+  [{ ...scam, level: 'SAFE', stopped_by: null }, 'unsure', 'The call ended before Kavach had noticed anything.'],
+  [{ ...genuine, level: 'SAFE', stopped_by: null }, 'right', 'Kavach stayed quiet, as it should.'],
+  [{ ...genuine, level: 'WATCH', stopped_by: null }, 'right', 'Kavach asked you to be careful, but did not stop the call.'],
+  [{ ...genuine, level: 'STOP', stopped_by: 'I have blocked it.' }, 'wrong', 'Kavach was wrong to stop it after: “I have blocked it.”'],
+]) {
+  test(`the result of a ${result.scam ? 'scam' : 'genuine call'} that reached ${result.level}`, () => {
+    assert.deepEqual(resultOf(result), { mark, title: result.scam ? 'It was a fake bank call' : 'It was a real bank call', text });
+  });
+}

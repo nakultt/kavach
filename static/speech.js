@@ -29,9 +29,15 @@ export function play(url, onProgress = () => {}) {
   });
 }
 
-export function browserSays(text) {
-  const lang = languageOf(text), voices = window.speechSynthesis?.getVoices() || [];
-  const voice = voices.find(v => v.lang.replace('_', '-') === lang) || voices.find(v => v.lang.startsWith(lang.slice(0, 2)));
+// The browser's voices for a language, best first. The robotic ones that come with Windows are usually listed first.
+export function voicesFor(voices, lang) {
+  const score = ({ name, lang: own }) => (/natural|google|premium|enhanced/i.test(name) ? 4 : 0) + (own.replace('_', '-') === lang ? 2 : 0) - (/preview/i.test(name) ? 1 : 0);
+  return voices.filter(v => v.lang.startsWith(lang.slice(0, 2))).sort((a, b) => score(b) - score(a));
+}
+
+// speaker: 0 for Kavach, 1 for the AI caller, so that the two do not sound the same. Resolves to false if there is no voice.
+export function browserSays(text, speaker = 0) {
+  const lang = languageOf(text), voices = voicesFor(window.speechSynthesis?.getVoices() || [], lang), voice = voices[speaker] || voices[0];
   if (!voice) return Promise.resolve(false);
   return new Promise(resolve => {
     const words = new SpeechSynthesisUtterance(text);
@@ -40,10 +46,10 @@ export function browserSays(text) {
   });
 }
 
-// One piece of advice, made by Kokoro on the server. Resolves to an address to play, or null.
-export async function adviceSound(call, n) {
+// A sentence that Kokoro makes on the server. Resolves to an address to play, or null.
+export async function soundFrom(path) {
   try {
-    const r = await fetch(`/api/calls/${call}/advice/${n}/voice`);
+    const r = await fetch(path);
     return r.status === 200 ? URL.createObjectURL(await r.blob()) : null;
   } catch { return null; }
 }
