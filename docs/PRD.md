@@ -110,10 +110,11 @@ For comparison, the smallest possible request to the model took 69 ms from the s
 
 | First token, one call at a time | Median | p95 | Under 100 ms | Under 200 ms |
 | --- | --- | --- | --- | --- |
-| 25 test calls | 91 ms | 101 ms | 118 of 125 lines | 125 of 125 |
+| 25 test calls, first run | 91 ms | 101 ms | 118 of 125 lines | 125 of 125 |
+| Same, an hour later, newest version | 96 ms | 114 ms | 107 of 125 lines | 125 of 125 |
 | Three practice calls in the browser | 95 ms | 107 ms | 28 of 35 lines | 35 of 35 |
 
-**A spoken answer takes longer than a first token.** The AI caller starts to speak 1.0 to 1.8 seconds after the person's last word (11 turns, laptop, scripted speech recogniser). Kavach waits 0.65 seconds to be sure that the person has finished, and Kokoro needs about 0.5 seconds for a short sentence.
+**A spoken answer takes longer than a first token.** The AI caller starts to speak 1.0 to 1.8 seconds after the person's last word (11 turns, laptop, scripted speech recogniser). Kavach waits about 1 second without new words to be sure that the person has finished, or 0.65 seconds if the browser marks the words as final. Meanwhile it already prepares the answer and its voice.
 
 The app shows two more numbers live: the wait after a line ends, and the time from the last spoken word to advice on screen, speech recognition included. The second has not been measured with a real microphone yet.
 
@@ -135,9 +136,14 @@ The app shows two more numbers live: the wait after a line ends, and the time fr
 | Scams named correctly | 9 of 10 | 9 of 10 |
 | Genuine calls wrongly stopped | 1 of 5 | 1 of 5 |
 
-The missed scam was call merging, which no playbook covered. The call wrongly stopped was a postman who asked for the delivery code. We then added both to the playbooks.
+The missed scam was call merging, which no playbook covered. The call wrongly stopped was a postman who asked for the delivery code. We then added both to the playbooks. That was not enough for the postman without speaker labels, so the playbook now says plainly that India Post delivers with an OTP.
 
-**Newest version on all 104 test calls,** one run: 55 of 55 scams stopped in time, 54 of 55 named correctly, 0 of 49 genuine calls stopped. Three genuine calls got a "be careful" note.
+| All 104 test calls, newest version, one run each | With speaker labels | One microphone, no labels |
+| --- | --- | --- |
+| Scams stopped by the target line | 55 of 55 | 55 of 55 |
+| Scams named correctly | 53 of 55 | 54 of 55 |
+| Genuine calls wrongly stopped | 0 of 49 | 0 of 49 |
+| Genuine calls with a "be careful" note | 3 of 49 | 2 of 49 |
 
 The limit of this evidence: we wrote all of these calls, also the ones based on published cases, and they have now been used for tuning. Real recorded scam calls are the next test.
 
