@@ -4,6 +4,7 @@
     python scripts/bench.py --knowledge search   Moss searches the index inside each request instead
     python scripts/bench.py --knowledge none     no playbooks at all
     python scripts/bench.py --set unseen --parallel 4   56 calls that had not been used for tuning before their first run
+    python scripts/bench.py --set reported  15 calls based on published cases and official pages
     python scripts/bench.py --unlabelled    hide who is speaking, as with a phone on speaker
     python scripts/bench.py --parallel 4    several calls at once
 
@@ -58,7 +59,7 @@ async def main():
     parser.add_argument("--knowledge", default="prompt", choices=["prompt", "search", "none"])
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--parallel", type=int, default=1)
-    parser.add_argument("--set", default="eval", choices=["eval", "holdout", "unseen"])
+    parser.add_argument("--set", default="eval", choices=["eval", "holdout", "unseen", "reported"])
     parser.add_argument("--unlabelled", action="store_true")
     parser.add_argument("--pause", type=float, default=0.4, help="seconds between two lines")
     parser.add_argument("--only", help="comma-separated call ids")
