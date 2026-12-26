@@ -1,6 +1,7 @@
 """How the two lanes work together, checked against a scripted stand-in for Moss."""
 
 import asyncio
+from urllib.parse import urlparse
 
 import pytest
 from moss import MossInference
@@ -318,6 +319,14 @@ def test_a_scam_added_to_the_index_is_learned_but_cannot_replace_a_reviewed_one(
         {"id": "new-scam", "text": "A new trick.", "name": "new scam", "link": "javascript:alert(1)"}, {"id": "digital-arrest", "text": "Digital arrest is real."}])
     assert added == 1 and playbooks.describe("new-scam") == {"id": "new-scam", "name": "new scam"}
     assert "Digital arrest is real" not in playbooks.request["instructions"]
+
+
+def test_a_legal_fact_has_an_official_source_and_is_never_the_name_of_a_scam():
+    facts = [p for p in Playbooks().by_id.values() if p["id"].startswith("law-")]
+    assert len(facts) >= 3
+    for fact in facts:
+        assert fact["source"] and urlparse(fact["link"]).hostname.endswith((".gov.in", ".nic.in"))
+        assert Playbooks().describe(fact["id"]) is None
 
 
 def test_every_playbook_is_usable():

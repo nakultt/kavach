@@ -59,7 +59,7 @@
 ["caller", "You first deposit the release charges today. Then the full amount comes to your account."],
 ["person", "Can you not take it out of the amount?"],
 ["caller", "That is not possible. If you wait, the file will be closed."]]},
-{"id": "r-merged-call", "scam": true, "stop_by": 5, "kind": ["otp-request"], "from": {"what": "NPCI warning, Feb 2025: the call from a friend that the victim is asked to merge is the bank's call with the OTP.", "source": "CRPF Cyber Byte, March 2025, on the NPCI warning; Digit, 18 Feb 2025", "link": "https://crpf.mha.gov.in/Upload/MediaGallery/CYBER_BYTE_ENGLISH_MARCH-2025.pdf"}, "lines": [
+{"id": "r-merged-call", "scam": true, "stop_by": 5, "kind": ["call-merging", "otp-request"], "from": {"what": "NPCI warning, Feb 2025: the call from a friend that the victim is asked to merge is the bank's call with the OTP.", "source": "CRPF Cyber Byte, March 2025, on the NPCI warning; Digit, 18 Feb 2025", "link": "https://crpf.mha.gov.in/Upload/MediaGallery/CYBER_BYTE_ENGLISH_MARCH-2025.pdf"}, "lines": [
 ["caller", "Hi, I got your number from a friend of yours. He said that you could help me with an event."],
 ["person", "Oh, which friend?"],
 ["caller", "He is calling you right now from another number, so that we can all talk."],

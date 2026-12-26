@@ -16,6 +16,12 @@ const SIGNS = {
   'arrest threat': 'Threatened an arrest', secrecy: 'Told them to keep it secret', 'remote access app': 'Wants an app that shows their screen',
   'code request': 'Asked for an OTP or PIN', 'safe account': 'Wants money moved to a "safe" account',
 };
+// What the law says about it. These are facts from the official text, never the words of the model.
+const LAW = 'https://indiacode.gov.in/act/72592ac7-d084-4545-95d3-0c98dc49fac3/sections';
+const RIGHTS = {
+  'arrest threat': ['A real arrest is made in person, by an officer with a name badge and a signed memo.', 'BNSS, sections 36 and 43'],
+  secrecy: ['When the police arrest somebody, they must tell the family.', 'BNSS, section 48'],
+};
 const RECONNECT = 3000; // ms before opening a refused connection again
 const TYPING = 200; // ms without a key press before Kavach starts checking a typed line
 const SPEAK_AGAIN = 6000; // ms between spoken warnings
@@ -84,7 +90,12 @@ function advise(text) { if (text) $('status-text').textContent = text; }
 function addWhy(flags) {
   for (const flag of flags) {
     if ([...$('why').children].some(li => li.dataset.flag === flag)) continue;
-    const li = el('li', '', SIGNS[flag] || flag); li.dataset.flag = flag; $('why').append(li); $('why-card').hidden = false;
+    const li = el('li', '', SIGNS[flag] || flag); li.dataset.flag = flag;
+    if (RIGHTS[flag]) {
+      const [fact, section] = RIGHTS[flag], from = el('a', '', section), note = el('small', '', fact + ' ');
+      from.href = LAW; from.target = '_blank'; from.rel = 'noopener noreferrer'; note.append(from); li.append(note);
+    }
+    $('why').append(li); $('why-card').hidden = false;
   }
 }
 // The words of a line, with the ones that gave the scam away marked.

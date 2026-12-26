@@ -82,6 +82,7 @@ body:not(.family) main { display: grid; grid-template-columns: minmax(0, 1.1fr) 
 .card { background: var(--sheet); border-radius: 20px; padding: 18px 22px; display: grid; gap: 8px; }
 #why { list-style: none; display: grid; gap: 6px; } #why li { padding-left: 20px; position: relative; font-size: 18px; }
 #why li::before { content: ""; position: absolute; left: 0; top: .5em; width: 9px; height: 9px; border-radius: 50%; background: var(--stop); }
+#why small { display: block; font-size: 15px; color: var(--soft); line-height: 1.4; }
 #question { font-size: 19px; font-weight: 500; }
 .hold { background: var(--ink); color: #fff; } .hold h3 { font-size: 24px; line-height: 1.2; } .hold button { justify-self: start; margin-top: 6px; background: none; color: #fff; border-color: #6b7685; }
 .sent { background: var(--ground); border-radius: 14px; padding: 12px 14px; font-weight: 500; margin-bottom: 6px; }

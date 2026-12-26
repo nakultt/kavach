@@ -1,6 +1,8 @@
 """Make the ready-made clips in static/voice: the sample calls, and the opening warning for each kind of scam.
 
-    python scripts/make_clips.py      needs ffmpeg; run it again after changing data/scenarios.json or a scam's name"""
+    python scripts/make_clips.py      needs ffmpeg; run it again after changing data/scenarios.json or a scam's name
+
+It makes only the clips whose text is new or has changed. Delete a clip to have it made again."""
 
 import asyncio
 import json
@@ -49,12 +51,15 @@ async def main():
     if not voice.engine:
         sys.exit("Kokoro could not be loaded; see the message above.")
     OUT.mkdir(exist_ok=True)
-    clips = wanted()
-    for name, (text, who, language) in clips.items():
+    clips, listed = wanted(), OUT / "clips.json"
+    before = json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else {}
+    missing = [name for name in clips if before.get(name) != clips[name][0] or not (OUT / f"{name}.mp3").exists()]
+    for name in missing:
+        text, who, language = clips[name]
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "-", "-af", "loudnorm=I=-16:TP=-1.5", "-ar", "24000",
                         "-b:a", "48k", str(OUT / f"{name}.mp3")], input=voice.make(text, who, language), check=True)
-    (OUT / "clips.json").write_text(json.dumps({n: c[0] for n, c in clips.items()}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(len(clips), "clips in", OUT)
+    listed.write_text(json.dumps({n: c[0] for n, c in clips.items()}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"{len(missing)} clips made, {len(clips)} in {OUT}")
 
 
 if __name__ == "__main__":
