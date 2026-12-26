@@ -27,10 +27,12 @@ async function watchVoice(mark) {
   return () => { clearInterval(tick); mic.getTracks().forEach(t => t.stop()); audio.close(); };
 }
 
+// settle: ms without new words before a line is sent.
 // onDraft(text): the line so far, so that the check can start while it is still being spoken.
 // onLine(text, lastVoice): lastVoice is when the microphone last heard a voice, or null if that is not known.
+// onWords(text): the words so far that have not been sent, each time some come in.
 // onStop(reason): reason is empty when stop() was called, else the browser's error code.
-export function listen({ lang, onDraft, onLine, onStop }) {
+export function listen({ lang, settle = SETTLE, onDraft, onLine, onWords = () => {}, onStop }) {
   let wanted = true, muted = false, engine, timer, drafting, started, failures = 0;
   // Every word of this session in order, how many were sent, and since when the first unsent one waits.
   // One count over all results, because the browser moves words from one result to the next while it listens.
@@ -60,20 +62,22 @@ export function listen({ lang, onDraft, onLine, onStop }) {
   function begin() {
     if (!wanted || muted) return;
     heard = []; sent = 0; waiting = null; started = performance.now();
-    engine = new (Engine())();
+    const mine = engine = new (Engine())(); // an engine that was switched off may still report its end after the next one has begun
     engine.lang = lang; engine.continuous = true; engine.interimResults = true;
     engine.onresult = e => {
       heard = Array.from(e.results).flatMap(r => r[0].transcript.trim().split(/\s+/).filter(Boolean));
       sent = Math.min(sent, heard.length); // the browser may take words back
       hush();
       if (sent === heard.length) return;
+      onWords(heard.slice(sent).join(' '));
       waiting ??= performance.now();
       if (e.results[e.results.length - 1].isFinal || performance.now() - waiting > LONGEST) flush();
-      else { drafting = setTimeout(draft, DRAFT); timer = setTimeout(flush, SETTLE); }
+      else { drafting = setTimeout(draft, DRAFT); timer = setTimeout(flush, settle); }
     };
     engine.onerror = e => { if (!['no-speech', 'aborted'].includes(e.error)) stop(e.error); };
     // Browsers end a session after a silence. A guardian must keep listening, so start the next one.
     engine.onend = () => {
+      if (mine !== engine) return;
       flush();
       if (!wanted || muted) return;
       failures = performance.now() - started < TOO_SHORT ? failures + 1 : 0;

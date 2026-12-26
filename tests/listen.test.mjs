@@ -13,10 +13,10 @@ class Engine {
 globalThis.window = { webkitSpeechRecognition: Engine };
 const { listen } = await import('../static/listen.js');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-let ear, lines, drafts, stopped;
+let ear, lines, drafts, words, stopped;
 beforeEach(() => {
-  engines = []; lines = []; drafts = []; stopped = null;
-  ear = listen({ lang: 'en-IN', onLine: t => lines.push(t), onDraft: t => drafts.push(t), onStop: r => { stopped = r; } });
+  engines = []; lines = []; drafts = []; words = []; stopped = null;
+  ear = listen({ lang: 'en-IN', onLine: t => lines.push(t), onDraft: t => drafts.push(t), onWords: t => words.push(t), onStop: r => { stopped = r; } });
 });
 afterEach(() => ear.stop());
 
@@ -46,5 +46,18 @@ test('it keeps listening after a silence and stops hearing itself', async () => 
   assert.equal(engines.length, 2); assert.equal(stopped, null);
   ear.mute(); await wait(130); assert.equal(engines.length, 2); assert.equal(engines[1].on, false);
   ear.unmute(); assert.equal(engines.length, 3);
+});
+test('words are reported as they come, without the ones that were sent', () => {
+  engines[0].hear(['share', false]); engines[0].hear(['share the code', true]); engines[0].hear(['share the code', true], ['now', false]);
+  assert.deepEqual(words, ['share', 'share the code', 'now']);
+});
+test('a conversation can ask for its lines sooner', async () => {
+  const early = [], quick = listen({ lang: 'en-IN', settle: 200, onLine: t => early.push(t), onDraft() {}, onStop() {} });
+  engines[1].hear(['who is this', false]); await wait(260);
+  assert.deepEqual(early, ['who is this']); quick.stop();
+});
+test('switching the microphone off and on quickly does not start it twice', async () => {
+  ear.mute(); ear.unmute(); await wait(150);
+  assert.equal(engines.length, 2); assert.equal(engines[1].on, true);
 });
 test('a blocked microphone is reported', () => { engines[0].onerror({ error: 'not-allowed' }); assert.equal(stopped, 'not-allowed'); });
